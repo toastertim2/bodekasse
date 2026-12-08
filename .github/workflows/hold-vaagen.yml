@@ -1,0 +1,32 @@
+# Supabase sætter gratis projekter på pause efter ca. 7 dage uden brug (fx i sommerferien).
+# Denne opgave kalder databasen hver 3. dag, så den holdes vågen.
+# GitHub slår planlagte opgaver fra efter 60 dage uden ændringer i repoet,
+# så opgaven slår også sig selv til igen hver gang.
+name: Hold databasen vågen
+
+on:
+  schedule:
+    - cron: '17 6 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kald databasen
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            'https://hbkyqrfhlbdxznmhdefn.supabase.co/rest/v1/rpc/check_signup' \
+            -H 'apikey: sb_publishable_X2iQskELvz8a9xJA93f7Jw_io6ORXOy' \
+            -H 'Content-Type: application/json' \
+            -d '{"p_code":"hold-vaagen"}')
+          echo "Svar: $code"
+          test "$code" = "200"
+      - name: Hold opgaven slået til
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/hold-vaagen.yml/enable"

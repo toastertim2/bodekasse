@@ -1,0 +1,257 @@
+// Gennemspiller appen i en rigtig browser på telefonstørrelse med flere brugere.
+// Kræver: test/reset-db.sh rigtig  og  node test/mock-supabase.mjs 54321
+import { chromium } from 'playwright-core';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import pg from 'pg';
+
+const BASE = 'http://localhost:54321';
+const OUT = new URL('./out/', import.meta.url).pathname;
+await mkdir(OUT, { recursive: true });
+const db = new pg.Pool({ host: '127.0.0.1', user: 'postgres', password: 'postgres', database: 'bktest' });
+const INVITE = (await db.query('select invite_code from bk.settings')).rows[0].invite_code;
+
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--font-render-hinting=none'] });
+const errors = [];
+async function phone(name, scheme = 'light') {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'da-DK', timezoneId: 'Europe/Copenhagen', colorScheme: scheme });
+  const page = await ctx.newPage();
+  page.on('console', m => { if (m.type() === 'error') errors.push(`${name}: ${m.text()}`); });
+  page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
+  page.name = name;
+  return page;
+}
+let n = 0;
+const shot = async (page, label, full = false) => { n++; await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}${String(n).padStart(2, '0')}-${label}.png`, fullPage: full }); };
+const step = (t) => console.log('•', t);
+
+async function signup(page, { name, email, area, viaLink = true }) {
+  await page.goto(viaLink ? `${BASE}/?kode=${INVITE}` : BASE);
+  if (!viaLink) { await page.click('button[data-mode=signup]'); await page.fill('input[name=code]', INVITE); }
+  await page.fill('input[name=name]', name);
+  await page.fill('input[name=email]', email);
+  await page.fill('input[name=password]', 'hemmelig123');
+  await page.locator('input[name=code]').blur();
+  await page.waitForSelector('#area-field:not([hidden])');
+  if (area) await page.selectOption('select[name=area]', { label: area });
+  await page.click('form[data-form=signup] button[type=submit]');
+  await page.waitForSelector('.page-title');
+}
+
+// 1. Tim opretter sig via invitationslinket og bliver admin
+const tim = await phone('Tim');
+await tim.goto(`${BASE}/?kode=${INVITE}`);
+await tim.waitForSelector('form[data-form=signup]');
+assert.equal(await tim.inputValue('input[name=code]'), INVITE, 'koden fra linket er udfyldt');
+assert.ok(!tim.url().includes('kode='), 'koden fjernes fra adresselinjen');
+await tim.waitForSelector('#area-field:not([hidden])');
+await shot(tim, 'opret-bruger');
+// Fejl: intet område valgt
+await tim.fill('input[name=name]', 'Tim');
+await tim.fill('input[name=email]', 'tim@test.dk');
+await tim.fill('input[name=password]', 'hemmelig123');
+await tim.click('form[data-form=signup] button[type=submit]');
+await tim.waitForSelector('#auth-err:not([hidden])');
+assert.match(await tim.textContent('#auth-err'), /område/);
+await tim.selectOption('select[name=area]', { label: 'Bagland' });
+await tim.click('form[data-form=signup] button[type=submit]');
+await tim.waitForSelector('.page-title');
+step('Tim oprettet');
+await shot(tim, 'tim-forside', true);
+assert.ok(await tim.isVisible('a.tab[href="#styring"]'), 'admin ser Styring');
+
+// 2. Tim sætter MobilePay op
+await tim.click('a.tab[href="#styring"]');
+await tim.click('a[href="#styring-indstillinger"]');
+await tim.fill('input[name=box]', '6395 ff');
+await tim.fill('input[name=link]', 'https://qr.mobilepay.dk/box/test/pay-in');
+await tim.click('form[data-form=settings] button[type=submit]');
+await tim.waitForSelector('.toast.show');
+assert.equal((await db.query('select mobilepay_box from bk.settings')).rows[0].mobilepay_box, '6395FF');
+await shot(tim, 'indstillinger', true);
+step('MobilePay sat op');
+
+// 3. Kolleger opretter sig
+const anders = await phone('Anders');
+await signup(anders, { name: 'Anders B', email: 'anders@test.dk', area: 'Cowboy/Asia' });
+const mette = await phone('Mette');
+await signup(mette, { name: 'Mette K', email: 'mette@test.dk', area: 'Pirat/bonde', viaLink: false });
+const kasper = await phone('Kasper', 'dark');
+await signup(kasper, { name: 'Kasper', email: 'kasper@test.dk', area: 'Bagland' });
+// Navn der allerede findes
+const dup = await phone('Dublet');
+await dup.goto(`${BASE}/?kode=${INVITE}`);
+await dup.fill('input[name=name]', 'mette k'); await dup.fill('input[name=email]', 'x@test.dk'); await dup.fill('input[name=password]', 'hemmelig123');
+await dup.locator('input[name=code]').blur(); await dup.waitForSelector('#area-field:not([hidden])'); await dup.selectOption('select[name=area]', { index: 1 });
+await dup.click('form[data-form=signup] button[type=submit]');
+await dup.waitForSelector('#auth-err:not([hidden])');
+assert.match(await dup.textContent('#auth-err'), /allerede i brug/);
+await dup.context().close();
+step('Anders, Mette, Kasper oprettet; dublet-navn afvist');
+
+// 4. Tim giver roller
+await tim.reload(); await tim.waitForSelector('.page-title');
+await tim.goto(`${BASE}/#styring-brugere`); await tim.waitForSelector('#user-list');
+await shot(tim, 'brugere', true);
+await tim.click('#user-list .row:has-text("Mette K")');
+await tim.check('.sheet input[name=council]');
+await shot(tim, 'person-admin');
+await tim.click('.sheet form[data-form=roles] button[type=submit]');
+await tim.waitForSelector('.toast.show');
+await tim.click('#user-list .row:has-text("Kasper")');
+await tim.check('.sheet input[name=cashier]');
+await tim.click('.sheet form[data-form=roles] button[type=submit]');
+await tim.waitForSelector('.toast.show');
+const roles = (await db.query(`select name, is_council, is_cashier from bk.profiles order by name`)).rows;
+assert.ok(roles.find(r => r.name === 'Mette K').is_council);
+assert.ok(roles.find(r => r.name === 'Kasper').is_cashier);
+step('Roller givet');
+
+// 5. Anders giver Mette en bøde: 12 minutter for sent
+await anders.reload(); await anders.waitForSelector('.page-title');
+await anders.click('a.tab[href="#giv"]');
+await anders.fill('input[data-filter="#give-people"]', 'met');
+await anders.click('#give-people .row:has-text("Mette K")');
+await anders.fill('input[data-filter="#give-types"]', 'pr. minut');
+await anders.click('#give-types .row:visible >> nth=0');
+await anders.fill('input[name=qty]', '12');
+await anders.fill('textarea[name=reason]', 'Kom 12 minutter for sent til morgenbriefingen');
+assert.equal(await anders.textContent('#give-total'), '24 kr.');
+assert.ok(!(await anders.isVisible('input[name=approve]')), 'almindelige brugere ser ikke "godkend med det samme"');
+await shot(anders, 'giv-boede', true);
+await anders.click('form[data-form=give] button[type=submit]');
+await anders.waitForSelector('.done');
+await shot(anders, 'giv-boede-sendt');
+// Anders giver sig selv en bøde
+await anders.click('[data-act=give-again]');
+await anders.click('#give-people .row:has-text("(dig selv)")');
+await anders.fill('input[data-filter="#give-types"]', 'madspild');
+await anders.click('#give-types .row:visible >> nth=0');
+await anders.fill('textarea[name=reason]', 'Smed halvdelen af frokosten ud');
+await anders.click('form[data-form=give] button[type=submit]');
+await anders.waitForSelector('.done');
+step('Anders har givet to bøder');
+
+// 6. Mette (bøderåd) godkender Anders' forslag, men kan ikke godkende sin egen
+await mette.reload(); await mette.waitForSelector('.page-title');
+assert.ok(await mette.isVisible('a.todo[href="#styring-raad"]'), 'rådet ser opgaven på forsiden');
+await shot(mette, 'mette-forside', true);
+await mette.click('a.todo[href="#styring-raad"]');
+await mette.waitForSelector('.slip');
+const metteOwn = mette.locator('.slip:has-text("Kom 12 minutter")');
+assert.equal(await metteOwn.locator('[data-act=decide]').count(), 0, 'Mette kan ikke godkende sin egen bøde');
+await shot(mette, 'boederaad', true);
+await mette.click('.slip:has-text("Smed halvdelen") [data-act=decide][data-ok="1"]');
+await mette.fill('.sheet input[name=amount]', '20');
+await mette.fill('.sheet textarea[name=note]', 'Dobbelt, det er anden gang');
+await shot(mette, 'godkend-ark');
+await mette.click('.sheet button[type=submit]');
+await mette.waitForSelector('.toast.show');
+// Mette giver Anders en bøde og godkender med det samme
+await mette.click('a.tab[href="#giv"]');
+await mette.click('#give-people .row:has-text("Anders B")');
+await mette.fill('input[data-filter="#give-types"]', 'telefon');
+await mette.click('#give-types .row:visible >> nth=0');
+await mette.fill('textarea[name=reason]', 'Ringede midt i mødet');
+assert.ok(await mette.isChecked('input[name=approve]'));
+await mette.click('form[data-form=give] button[type=submit]');
+await mette.waitForSelector('.done');
+assert.match(await mette.textContent('.done h2'), /givet/);
+step('Mette har godkendt og givet en bøde');
+
+// 7. Tim godkender bøden til Mette
+await tim.goto(`${BASE}/#styring-raad`); await tim.reload(); await tim.waitForSelector('.slip');
+await tim.click('.slip:has-text("Kom 12 minutter") [data-act=decide][data-ok="1"]');
+await tim.click('.sheet button[type=submit]');
+await tim.waitForSelector('.toast.show');
+step('Tim godkendte bøden til Mette');
+
+// 8. Anders betaler
+await anders.click('a.tab[href="#hjem"]'); await anders.reload(); await anders.waitForSelector('.balance');
+assert.match(await anders.textContent('.balance .big'), /70 kr\./);
+await shot(anders, 'anders-forside', true);
+await anders.click('[data-act=pay]');
+await anders.waitForSelector('.paybox');
+assert.match(await anders.textContent('.paybox'), /6395FF/);
+await shot(anders, 'betal-ark');
+await anders.fill('.sheet input[name=amount]', '60');
+await anders.click('.sheet button[type=submit]');
+await anders.waitForSelector('.toast.show');
+await anders.waitForSelector('.balance .wait');
+assert.match(await anders.textContent('.balance .wait'), /60 kr\. venter/);
+step('Anders meldte 60 kr. betalt');
+
+// 9. Kasper (kasserer, mørk tilstand) bekræfter
+await kasper.reload(); await kasper.waitForSelector('.page-title');
+await kasper.goto(`${BASE}/#styring-kasse`); await kasper.waitForSelector('.stats');
+await shot(kasper, 'kasse-moerk', true);
+await kasper.click('[data-act=handle-pay]');
+await kasper.click('.sheet button[data-ok="1"]');
+await kasper.waitForSelector('.toast.show');
+await kasper.click('[data-act=register-pay]');
+await kasper.selectOption('.sheet select[name=user]', { label: 'Mette K (skylder 24 kr.)' });
+await kasper.fill('.sheet input[name=amount]', '24');
+await kasper.click('.sheet button[type=submit]');
+await kasper.waitForSelector('.toast.show');
+step('Kasper bekræftede og registrerede kontanter');
+
+// 10. Status på bøderne og saldo
+await anders.reload(); await anders.waitForSelector('.balance');
+assert.match(await anders.textContent('.balance .big'), /10 kr\./);
+await anders.click('a.tab[href="#boeder"]'); await anders.waitForSelector('.slip');
+const stamps = await anders.$$eval('.stamp', els => els.map(e => e.textContent.trim()));
+assert.ok(stamps.includes('Betalt') && stamps.includes('Godkendt'), 'stempler: ' + stamps.join(','));
+await shot(anders, 'boeder', true);
+await anders.click('a.tab[href="#saldo"]'); await anders.waitForSelector('#saldo-list');
+await shot(anders, 'saldo', true);
+const saldoRows = await anders.$$eval('#saldo-list .row', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ')));
+assert.ok(saldoRows.some(r => r.includes('Anders B') && r.includes('10 kr.')), saldoRows.join(' | '));
+await anders.click('#saldo-list .row:has-text("Mette K")');
+await shot(anders, 'person-saldo');
+await anders.click('.sheet .x');
+step('Saldo og status passer');
+
+// 11. Glemt kode: Tim laver midlertidig kode til Anders
+await tim.goto(`${BASE}/#styring-brugere`); await tim.reload(); await tim.waitForSelector('#user-list');
+await tim.click('#user-list .row:has-text("Anders B")');
+await tim.click('.sheet [data-act=reset-pw]');
+const temp = await tim.inputValue('.sheet input[name=pw]');
+await tim.click('.sheet button[type=submit]');
+await tim.waitForSelector('.sheet .code-show');
+await shot(tim, 'midlertidig-kode');
+const anders2 = await phone('Anders2');
+await anders2.goto(BASE);
+await anders2.fill('input[name=email]', 'anders@test.dk'); await anders2.fill('input[name=password]', 'hemmelig123');
+await anders2.click('form[data-form=login] button[type=submit]');
+await anders2.waitForSelector('#auth-err:not([hidden])');
+assert.match(await anders2.textContent('#auth-err'), /Forkert/);
+await anders2.fill('input[name=password]', temp);
+await anders2.click('form[data-form=login] button[type=submit]');
+await anders2.waitForSelector('.sheet form[data-form=my-pw]');
+await shot(anders2, 'vaelg-egen-kode');
+await anders2.fill('.sheet input[name=pw]', 'minegenkode1'); await anders2.fill('.sheet input[name=pw2]', 'minegenkode1');
+await anders2.click('.sheet button[type=submit]');
+await anders2.waitForSelector('.toast.show');
+assert.equal((await db.query(`select must_change_password from bk.profiles where name = 'Anders B'`)).rows[0].must_change_password, false);
+step('Midlertidig kode og ny kode virker');
+
+// 12. Admin-sider
+await tim.goto(`${BASE}/#styring-liste`); await tim.waitForSelector('#type-list');
+await shot(tim, 'boedeliste');
+await tim.goto(`${BASE}/#styring-log`); await tim.waitForSelector('.page-title');
+await shot(tim, 'log', true);
+const lp = await phone('Login');
+await lp.goto(BASE); await lp.waitForSelector('form[data-form=login]');
+await shot(lp, 'log-ind');
+const narrow = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, locale: 'da-DK' });
+const np = await narrow.newPage();
+await np.goto(BASE); await np.fill('input[name=email]', 'tim@test.dk'); await np.fill('input[name=password]', 'hemmelig123');
+await np.click('form[data-form=login] button[type=submit]'); await np.waitForSelector('.balance');
+const overflow = await np.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+assert.ok(overflow <= 0, 'intet vandret overløb på 320px: ' + overflow);
+await np.screenshot({ path: `${OUT}99-smal-320.png` });
+
+console.log('Konsolfejl:', errors.length ? errors : 'ingen');
+await browser.close();
+await db.end();
+console.log('E2E OK');

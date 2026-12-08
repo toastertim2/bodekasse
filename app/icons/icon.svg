@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="0" fill="#d4311f"/>
+  <g transform="rotate(-8 256 256)">
+    <rect x="76" y="150" width="360" height="212" rx="26" fill="#ffd23f"/>
+    <line x1="140" y1="172" x2="140" y2="340" stroke="#18171c" stroke-width="7" stroke-dasharray="14 14" opacity=".3"/>
+    <text x="300" y="300" text-anchor="middle" font-family="Archivo, Arial, sans-serif" font-weight="800" font-stretch="75%" font-size="150" fill="#18171c">kr.</text>
+  </g>
+</svg>

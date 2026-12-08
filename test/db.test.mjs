@@ -1,0 +1,318 @@
+// Tester databasens regler direkte mod en lokal Postgres med Supabase-lignende opsætning.
+// Kør: node --test test/db.test.mjs   (efter test/reset-db.sh)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { randomUUID } from 'node:crypto';
+
+const pool = new pg.Pool({ host: '127.0.0.1', user: 'postgres', password: 'postgres', database: 'bktest' });
+
+let INVITE;
+const U = {}; // navn -> id
+
+async function q(sql, params) { return (await pool.query(sql, params)).rows; }
+
+// Kald en funktion som en bestemt bruger (eller anon), præcis som PostgREST gør.
+async function call(userId, fn, args = {}) {
+  const c = await pool.connect();
+  try {
+    await c.query('begin');
+    await c.query(`set local role ${userId ? 'authenticated' : 'anon'}`);
+    await c.query(`select set_config('request.jwt.claims', $1, true)`,
+      [JSON.stringify(userId ? { sub: userId, role: 'authenticated' } : { role: 'anon' })]);
+    const keys = Object.keys(args);
+    const sql = `select public.${fn}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as r`;
+    const res = await c.query(sql, keys.map(k => args[k]));
+    await c.query('commit');
+    return res.rows[0].r;
+  } catch (e) {
+    await c.query('rollback');
+    throw e;
+  } finally { c.release(); }
+}
+
+async function signup(name, code = INVITE, email, area) {
+  const id = randomUUID();
+  const meta = { name, invite_code: code };
+  if (area !== undefined) meta.area_id = String(area);
+  await q(`insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_user_meta_data)
+           values ($1, $2, extensions.crypt('hemmelig1', extensions.gen_salt('bf')), now(), $3)`,
+    [id, email || `${name.toLowerCase().replace(/\W/g, '')}@firma.dk`, meta]);
+  U[name] = id;
+  return id;
+}
+
+const rejects = (p, re) => assert.rejects(p, e => { assert.match(e.message, re); return true; });
+
+test.before(async () => {
+  INVITE = (await q('select invite_code from bk.settings'))[0].invite_code;
+});
+test.after(() => pool.end());
+
+test('tilmelding kræver korrekt invitationskode og unikt navn', async () => {
+  await rejects(signup('Fremmed', 'FORKERT'), /Forkert invitationskode/);
+  await signup('Tim', INVITE.toLowerCase()); // store/små bogstaver er ligegyldige
+  await signup('Anders');
+  await signup('Mette');
+  await signup('Kurt');
+  await signup('Kasper');
+  await rejects(signup('anders', INVITE, 'anden.anders@firma.dk'), /allerede i brug/);
+  await rejects(signup('A'), /2-40 tegn/);
+  const p = await q('select name, is_admin, is_council, is_cashier from bk.profiles order by created_at');
+  assert.equal(p[0].name, 'Tim');
+  assert.equal(p[0].is_admin, true, 'første bruger bliver admin');
+  assert.ok(p.slice(1).every(x => !x.is_admin), 'andre bliver ikke admin');
+});
+
+test('check_signup giver pæne beskeder til anonyme', async () => {
+  const bad = await call(null, 'check_signup', { p_code: 'nej', p_name: 'Ny' });
+  assert.equal(bad.ok, false); assert.match(bad.message, /Invitationskoden er forkert/); assert.equal(bad.areas, undefined);
+  const taken = await call(null, 'check_signup', { p_code: INVITE, p_name: 'METTE' });
+  assert.equal(taken.field, 'name'); assert.match(taken.message, /allerede i brug/);
+  const ok = await call(null, 'check_signup', { p_code: ` ${INVITE.toLowerCase()} `, p_name: 'Ny Person' });
+  assert.deepEqual(ok, { ok: true, areas: [] });
+  const codeOnly = await call(null, 'check_signup', { p_code: INVITE });
+  assert.equal(codeOnly.ok, true);
+});
+
+test('anonyme og brugere kan ikke læse tabellerne direkte', async () => {
+  await rejects(call(null, 'app_state'), /permission denied/);
+  for (const role of ['anon', 'authenticated']) {
+    const c = await pool.connect();
+    try {
+      await c.query('begin'); await c.query(`set local role ${role}`);
+      await rejects(c.query('select * from bk.profiles'), /permission denied/);
+      await c.query('rollback');
+      await c.query('begin'); await c.query(`set local role ${role}`);
+      await rejects(c.query('select bk.me()'), /permission denied/);
+      await c.query('rollback');
+    } finally { c.release(); }
+  }
+  // Kun de udvalgte funktioner må kaldes, og kun check_signup af anonyme
+  const fns = await q(`select p.proname, has_function_privilege('anon', p.oid, 'execute') a,
+                              has_function_privilege('authenticated', p.oid, 'execute') u
+                       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                       where n.nspname = 'public'`);
+  for (const f of fns) {
+    assert.equal(f.a, f.proname === 'check_signup', `anon på ${f.proname}`);
+    assert.equal(f.u, true, `authenticated på ${f.proname}`);
+  }
+});
+
+test('roller sættes af admin, og der er altid en admin', async () => {
+  await rejects(call(U.Anders, 'admin_set_roles', { p_user: U.Anders, p_admin: true, p_council: true, p_cashier: true }), /Kun administratorer/);
+  await call(U.Tim, 'admin_set_roles', { p_user: U.Mette, p_admin: false, p_council: true, p_cashier: false });
+  await call(U.Tim, 'admin_set_roles', { p_user: U.Kurt, p_admin: false, p_council: true, p_cashier: false });
+  await call(U.Tim, 'admin_set_roles', { p_user: U.Kasper, p_admin: false, p_council: false, p_cashier: true });
+  await rejects(call(U.Tim, 'admin_set_roles', { p_user: U.Tim, p_admin: false, p_council: false, p_cashier: false }), /mindst én aktiv administrator/);
+});
+
+let fineA, fineSelf, fineByMette;
+test('alle kan foreslå bøder fra listen med begrundelse', async () => {
+  const types = (await call(U.Anders, 'app_state')).fine_types;
+  assert.equal(types.length, 5);
+  assert.ok(types.every(t => t.is_example));
+  const t = types[0];
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'x' }), /begrundelse/);
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 0, p_reason: 'For sent' }), /mellem 1 og 10.000/);
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'For sent', p_date: '2999-01-01' }), /fremtiden/);
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: 99999, p_quantity: 1, p_amount: 20, p_reason: 'For sent' }), /bødelisten/);
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: randomUUID(), p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'For sent' }), /findes ikke/);
+  fineA = await call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 40, p_reason: 'Kom 10 min for sent' });
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 40, p_reason: 'Kom 10 min for sent' }), /præcis det samme/);
+  fineSelf = await call(U.Anders, 'propose_fine', { p_recipient: U.Anders, p_type: types[1].id, p_quantity: 1, p_amount: 50, p_reason: 'Jeg glemte kagen' });
+  fineByMette = await call(U.Mette, 'propose_fine', { p_recipient: U.Anders, p_type: types[2].id, p_quantity: 1, p_amount: 10, p_reason: 'Ringede midt i mødet' });
+  const f = (await q('select * from bk.fines where id = $1', [fineA]))[0];
+  assert.equal(f.status, 'pending');
+  assert.equal(f.base_amount, 20);
+  assert.equal(f.amount, 40);
+  assert.equal(f.title, t.title);
+});
+
+test('bøderådet godkender (også egne forslag), men ikke bøder til sig selv', async () => {
+  await rejects(call(U.Anders, 'decide_fine', { p_id: fineA, p_approve: true }), /Kun bøderådet/);
+  await rejects(call(U.Kasper, 'decide_fine', { p_id: fineA, p_approve: true }), /Kun bøderådet/);
+  await rejects(call(U.Mette, 'decide_fine', { p_id: fineA, p_approve: true }), /til dig selv/);
+  await rejects(call(U.Kurt, 'decide_fine', { p_id: fineA, p_approve: true, p_amount: 0 }), /mellem 1/);
+  await call(U.Kurt, 'decide_fine', { p_id: fineA, p_approve: true, p_amount: 60, p_note: 'Tredje gang' });
+  await rejects(call(U.Tim, 'decide_fine', { p_id: fineA, p_approve: false }), /allerede behandlet/);
+  await call(U.Mette, 'decide_fine', { p_id: fineByMette, p_approve: true }); // rådet må godkende egne forslag
+  await call(U.Mette, 'decide_fine', { p_id: fineSelf, p_approve: false, p_note: 'Du havde fri' });
+  const rows = await q('select id, status, amount, decided_by from bk.fines order by id');
+  assert.deepEqual(rows.map(r => [r.status, r.amount]), [['approved', 60], ['rejected', 50], ['approved', 10]]);
+});
+
+test('man kan trække sit eget forslag tilbage, så længe det venter', async () => {
+  const types = (await call(U.Kurt, 'app_state')).fine_types;
+  const id = await call(U.Kurt, 'propose_fine', { p_recipient: U.Tim, p_type: types[3].id, p_quantity: 1, p_amount: 10, p_reason: 'Tom kande' });
+  await rejects(call(U.Anders, 'withdraw_fine', { p_id: id }), /egne forslag/);
+  await call(U.Kurt, 'withdraw_fine', { p_id: id });
+  await rejects(call(U.Kurt, 'withdraw_fine', { p_id: id }), /allerede behandlet/);
+  await rejects(call(U.Mette, 'withdraw_fine', { p_id: fineA }), /egne forslag/);
+  await rejects(call(U.Anders, 'withdraw_fine', { p_id: fineA }), /allerede behandlet/);
+});
+
+test('synlighed: alle ser alle bøder og alles saldo', async () => {
+  const sKasper = await call(U.Kasper, 'app_state');
+  const statuses = sKasper.fines.map(f => f.status).sort();
+  assert.deepEqual(statuses, ['approved', 'approved', 'rejected', 'withdrawn'], 'alle ser alle bøder');
+  assert.equal(sKasper.me.can_cash, true);
+  const sAnders = await call(U.Anders, 'app_state');
+  assert.ok(sAnders.fines.some(f => f.status === 'rejected' && f.recipient_id === U.Anders), 'egne afviste ses');
+  const me = sAnders.people.find(p => p.id === U.Anders);
+  assert.equal(me.balance, 10);
+  const other = sAnders.people.find(p => p.id === U.Mette);
+  assert.deepEqual([other.fined, other.paid, other.balance], [60, 0, 60], 'alle kan se alles saldo');
+  assert.equal(sAnders.settings.invite_code, null, 'kun admin ser invitationskoden');
+  assert.equal(sAnders.events, null, 'kun admin ser loggen');
+  assert.equal(sAnders.payments.length, 0);
+  // Kasserer ser alle saldi
+  assert.equal(sKasper.people.find(p => p.id === U.Mette).balance, 60);
+  const sTim = await call(U.Tim, 'app_state');
+  assert.equal(sTim.settings.invite_code, INVITE);
+  assert.ok(sTim.events.length > 3);
+  assert.ok(sTim.people.find(p => p.id === U.Mette).email.includes('@'));
+  assert.equal(sAnders.people.find(p => p.id === U.Mette).email, null, 'mails er skjult for andre');
+});
+
+test('betaling: meld betalt, kassereren bekræfter, ikke sin egen', async () => {
+  await rejects(call(U.Mette, 'report_payment', { p_amount: 0 }), /mellem 1/);
+  const p1 = await call(U.Mette, 'report_payment', { p_amount: 50, p_note: 'MobilePay' });
+  let s = await call(U.Mette, 'app_state');
+  let me = s.people.find(p => p.id === U.Mette);
+  assert.deepEqual([me.balance, me.reported], [60, 50]);
+  await rejects(call(U.Anders, 'handle_payment', { p_id: p1, p_confirm: true }), /Kun kassereren/);
+  await rejects(call(U.Mette, 'withdraw_payment', { p_id: 999 }), /egne betalinger/);
+  await call(U.Kasper, 'handle_payment', { p_id: p1, p_confirm: true, p_amount: 60, p_note: 'Det var 60 i MobilePay' });
+  await rejects(call(U.Kasper, 'handle_payment', { p_id: p1, p_confirm: true }), /venter ikke/);
+  s = await call(U.Mette, 'app_state');
+  me = s.people.find(p => p.id === U.Mette);
+  assert.deepEqual([me.balance, me.paid, me.reported], [0, 60, 0]);
+  // Kassereren kan ikke bekræfte sin egen
+  const own = await call(U.Kasper, 'report_payment', { p_amount: 20 });
+  await rejects(call(U.Kasper, 'handle_payment', { p_id: own, p_confirm: true }), /egen betaling/);
+  await rejects(call(U.Kasper, 'register_payment', { p_user: U.Kasper, p_amount: 20, p_method: 'kontant' }), /egen betaling/);
+  await call(U.Tim, 'handle_payment', { p_id: own, p_confirm: false, p_note: 'Ikke modtaget' });
+  // Kontant registreret af kasserer
+  const cash = await call(U.Kasper, 'register_payment', { p_user: U.Anders, p_amount: 30, p_method: 'kontant', p_note: 'Mønter' });
+  await rejects(call(U.Kasper, 'register_payment', { p_user: U.Anders, p_amount: 30, p_method: 'bitcoin' }), /Ukendt/);
+  s = await call(U.Anders, 'app_state');
+  assert.equal(s.people.find(p => p.id === U.Anders).balance, -20, 'overbetaling giver tilgodehavende');
+  await rejects(call(U.Kasper, 'cancel_payment', { p_id: cash, p_note: '' }), /hvorfor/);
+  await call(U.Kasper, 'cancel_payment', { p_id: cash, p_note: 'Tastet forkert' });
+  s = await call(U.Anders, 'app_state');
+  assert.equal(s.people.find(p => p.id === U.Anders).balance, 10);
+  // Egen meldt betaling kan trækkes tilbage
+  const w = await call(U.Anders, 'report_payment', { p_amount: 10 });
+  await call(U.Anders, 'withdraw_payment', { p_id: w });
+  await rejects(call(U.Anders, 'withdraw_payment', { p_id: w }), /egne betalinger/);
+});
+
+test('annullering af godkendt bøde kræver begrundelse', async () => {
+  await rejects(call(U.Mette, 'annul_fine', { p_id: fineA, p_note: 'fejl' }), /til dig selv/);
+  await rejects(call(U.Anders, 'annul_fine', { p_id: fineA, p_note: 'fejl' }), /Kun bøderådet/);
+  await rejects(call(U.Kurt, 'annul_fine', { p_id: fineA, p_note: '' }), /hvorfor/);
+  await call(U.Kurt, 'annul_fine', { p_id: fineA, p_note: 'Mødet var flyttet' });
+  const s = await call(U.Mette, 'app_state');
+  assert.equal(s.people.find(p => p.id === U.Mette).balance, -60, 'betalt beløb bliver til tilgodehavende');
+});
+
+test('admin: deaktivering, omdøbning, ny kode', async () => {
+  await rejects(call(U.Tim, 'admin_set_active', { p_user: U.Tim, p_active: false }), /dig selv/);
+  await call(U.Tim, 'admin_set_active', { p_user: U.Kurt, p_active: false });
+  await rejects(call(U.Kurt, 'app_state'), /deaktiveret/);
+  const types = (await call(U.Anders, 'app_state')).fine_types;
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Kurt, p_type: types[0].id, p_quantity: 1, p_amount: 20, p_reason: 'Hej hej' }), /deaktiveret/);
+  await call(U.Tim, 'admin_set_active', { p_user: U.Kurt, p_active: true });
+  await call(U.Kurt, 'app_state');
+
+  await rejects(call(U.Tim, 'admin_rename', { p_user: U.Kurt, p_name: 'mette' }), /allerede i brug/);
+  await call(U.Tim, 'admin_rename', { p_user: U.Kurt, p_name: '  Kurt   H ' });
+  assert.equal((await q('select name from bk.profiles where id = $1', [U.Kurt]))[0].name, 'Kurt H');
+  await call(U.Kurt, 'update_my_name', { p_name: 'Kurt Hansen' });
+  await rejects(call(U.Kurt, 'update_my_name', { p_name: 'Tim' }), /allerede i brug/);
+
+  await rejects(call(U.Tim, 'admin_reset_password', { p_user: U.Kurt, p_password: 'kort' }), /8-72/);
+  await rejects(call(U.Anders, 'admin_reset_password', { p_user: U.Kurt, p_password: 'langkode123' }), /Kun administratorer/);
+  await call(U.Tim, 'admin_reset_password', { p_user: U.Kurt, p_password: 'NyKode2026' });
+  const ok = await q(`select encrypted_password = extensions.crypt('NyKode2026', encrypted_password) as ok from auth.users where id = $1`, [U.Kurt]);
+  assert.equal(ok[0].ok, true);
+  assert.equal((await call(U.Kurt, 'app_state')).me.must_change_password, true);
+  await call(U.Kurt, 'password_changed');
+  assert.equal((await call(U.Kurt, 'app_state')).me.must_change_password, false);
+  const log = await q(`select text from bk.events order by id`);
+  assert.ok(!log.some(l => l.text.includes('NyKode2026')), 'koden skrives aldrig i loggen');
+});
+
+test('admin: indstillinger og bødeliste', async () => {
+  const base = { p_invite_code: 'KAGE-2026', p_box: ' 6395 ff ', p_link: '', p_pay_note: 'Bøde', p_allow_self_fine: false };
+  await rejects(call(U.Tim, 'admin_save_settings', { ...base, p_invite_code: 'ab' }), /6-40 tegn/);
+  await rejects(call(U.Tim, 'admin_save_settings', { ...base, p_link: 'javascript:alert(1)' }), /https/);
+  await rejects(call(U.Mette, 'admin_save_settings', base), /Kun administratorer/);
+  await call(U.Tim, 'admin_save_settings', base);
+  const s = (await q('select * from bk.settings'))[0];
+  assert.equal(s.invite_code, 'KAGE-2026');
+  assert.equal(s.mobilepay_box, '6395FF');
+  const types = (await call(U.Anders, 'app_state')).fine_types;
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Anders, p_type: types[0].id, p_quantity: 1, p_amount: 20, p_reason: 'Selv' }), /dig selv en bøde/);
+  await rejects(signup('Gammel Kode', INVITE), /Forkert invitationskode/);
+  await signup('Ny Kode', 'kage-2026');
+
+  const id = await call(U.Tim, 'admin_save_fine_type', { p_id: null, p_title: 'Glemt at sige godmorgen', p_description: '', p_amount: 15, p_active: true, p_sort: 5 });
+  await call(U.Tim, 'admin_save_fine_type', { p_id: id, p_title: 'Glemt at sige godmorgen', p_description: 'Høfligt', p_amount: 20, p_active: true, p_sort: 5 });
+  await rejects(call(U.Tim, 'admin_save_fine_type', { p_id: null, p_title: 'X', p_description: '', p_amount: 15, p_active: true, p_sort: 5 }), /2-80 tegn/);
+  await rejects(call(U.Tim, 'admin_delete_fine_type', { p_id: types[0].id }), /Arkivér/);
+  const n = await call(U.Tim, 'admin_remove_examples');
+  assert.equal(n, 5);
+  const after = (await call(U.Tim, 'app_state')).fine_types;
+  assert.deepEqual(after.filter(t => t.active).map(t => t.title), ['Glemt at sige godmorgen']);
+  assert.equal(after.filter(t => !t.active).length, 4, 'brugte eksempler arkiveres, ubrugte slettes');
+  const forUser = (await call(U.Anders, 'app_state')).fine_types;
+  assert.equal(forUser.length, 1, 'arkiverede ses ikke af almindelige brugere');
+  await call(U.Tim, 'admin_delete_fine_type', { p_id: id });
+});
+
+test('antal, godkend med det samme og betalt-status pr. bøde', async () => {
+  await call(U.Tim, 'admin_save_settings', { p_invite_code: 'KAGE-2026', p_box: '6395FF', p_link: '', p_pay_note: 'Bøde', p_allow_self_fine: true });
+  const tid = await call(U.Tim, 'admin_save_fine_type', { p_id: null, p_title: 'For sent pr. minut', p_description: '', p_amount: 2, p_active: true, p_sort: 1 });
+  const t = { id: tid };
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 0, p_amount: 20, p_reason: 'Antal nul' }), /Antal/);
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 2, p_amount: 40, p_reason: 'Prøver at godkende', p_approve_now: true }), /Kun bøderådet/);
+  await rejects(call(U.Mette, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'Til mig selv', p_approve_now: true }), /til dig selv/);
+  // Kasper får tre bøder: 30, 40 (godkendt med det samme), og en der venter
+  const a = await call(U.Mette, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 15, p_amount: 30, p_reason: '15 min for sent', p_approve_now: true });
+  const b = await call(U.Mette, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 2, p_amount: 40, p_reason: 'To gange', p_approve_now: true });
+  const c = await call(U.Anders, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'Venter' });
+  const fa = (await q('select status, quantity, decided_by from bk.fines where id = $1', [a]))[0];
+  assert.deepEqual([fa.status, fa.quantity, fa.decided_by], ['approved', 15, U.Mette]);
+  const paidOf = async (id) => (await call(U.Anders, 'app_state')).fines.find(f => f.id == id).paid_amount;
+  assert.equal(await paidOf(a), 0);
+  await call(U.Tim, 'register_payment', { p_user: U.Kasper, p_amount: 50, p_method: 'kontant' });
+  assert.equal(await paidOf(a), 30, 'ældste bøde betales først');
+  assert.equal(await paidOf(b), 20, 'næste er delvist betalt');
+  assert.equal(await paidOf(c), null, 'ventende bøder har ingen betaling');
+  await call(U.Tim, 'register_payment', { p_user: U.Kasper, p_amount: 20, p_method: 'mobilepay' });
+  assert.equal(await paidOf(b), 40);
+});
+
+test('områder: vælges ved tilmelding og kan ændres af admin', async () => {
+  const cow = await call(U.Tim, 'admin_save_area', { p_id: null, p_name: 'Cowboy/Asia', p_active: true, p_sort: 10 });
+  const bag = await call(U.Tim, 'admin_save_area', { p_id: null, p_name: 'Bagland', p_active: true, p_sort: 30 });
+  await rejects(call(U.Tim, 'admin_save_area', { p_id: null, p_name: 'bagland', p_active: true, p_sort: 1 }), /allerede/);
+  await rejects(call(U.Anders, 'admin_save_area', { p_id: null, p_name: 'Nyt', p_active: true, p_sort: 1 }), /Kun administratorer/);
+  const chk = await call(null, 'check_signup', { p_code: 'KAGE-2026' });
+  assert.deepEqual(chk.areas.map(a => a.name), ['Cowboy/Asia', 'Bagland']);
+  await rejects(signup('Uden Område', 'KAGE-2026'), /Vælg dit område/);
+  await rejects(signup('Forkert Område', 'KAGE-2026', undefined, 99999), /Ukendt område/);
+  const id = await signup('Med Område', 'KAGE-2026', undefined, cow);
+  assert.equal((await q('select area_id from bk.profiles where id = $1', [id]))[0].area_id, String(cow));
+  await call(U.Tim, 'admin_set_area', { p_user: id, p_area: bag });
+  await rejects(call(U.Anders, 'admin_set_area', { p_user: id, p_area: cow }), /Kun administratorer/);
+  const st = await call(U.Anders, 'app_state');
+  assert.equal(String(st.people.find(p => p.id === id).area_id), String(bag));
+  assert.equal(st.areas.length, 2);
+  await rejects(call(U.Tim, 'admin_delete_area', { p_id: bag }), /personer i området/);
+  await call(U.Tim, 'admin_save_area', { p_id: bag, p_name: 'Bagland', p_active: false, p_sort: 30 });
+  assert.equal((await call(U.Anders, 'app_state')).areas.length, 1, 'arkiverede områder ses kun af admin');
+  await call(U.Tim, 'admin_delete_area', { p_id: cow });
+});

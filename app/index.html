@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bødekassen</title>
+<meta name="description" content="Arbejdspladsens bødekasse: giv bøder fra bødelisten, få dem godkendt af bøderådet, og betal med MobilePay.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#d4311f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bødekassen">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preload" href="fonts/archivo-latin-wdth.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css?v=1.0.0">
+</head>
+<body>
+<div id="app" class="app" aria-live="polite">
+  <div class="boot">
+    <p class="boot-title">Bødekassen</p>
+    <p class="boot-sub">Henter&nbsp;…</p>
+  </div>
+</div>
+<div id="sheet" class="sheet-wrap" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<noscript><p style="padding:24px">Bødekassen kræver JavaScript. Slå det til i din browser.</p></noscript>
+<script src="config.js?v=1.0.0"></script>
+<script src="vendor/supabase-2.119.2.js"></script>
+<script src="app.js?v=1.0.0"></script>
+</body>
+</html>

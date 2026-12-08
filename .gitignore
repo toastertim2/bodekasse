@@ -1,0 +1,5 @@
+node_modules/
+test/out/
+# Den rigtige bødeliste og områderne holdes uden for det offentlige repo.
+# Den ligger i databasen og i projektets filer.
+supabase/migrations/002_boedeliste.sql

@@ -1,0 +1,970 @@
+/* Bødekassen – selve appen. Al logik om hvem der må hvad ligger i databasen; her vises det bare. */
+(() => {
+'use strict';
+
+const VERSION = '1.0.0';
+const cfg = window.BK_CONFIG || {};
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+const appEl = $('#app'), sheetEl = $('#sheet'), toastEl = $('#toast');
+const coll = new Intl.Collator('da', { sensitivity: 'base', numeric: true });
+
+let sb = null, session = null, S = null, loading = false, reloadQueued = false, dirty = false, lastLoad = 0;
+let P = new Map(), A = new Map();
+const ui = {
+  tab: 'hjem', sub: '', filter: 'alle', limit: 40, saldoArea: 'alle', give: null, giveDone: null,
+  auth: 'login', invite: '', signupAreas: null, pwAsked: false, sheetKind: ''
+};
+
+/* ---------- Små hjælpere ---------- */
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const kr = (n) => `${Number(n || 0).toLocaleString('da-DK')} kr.`;
+const dfDay = new Intl.DateTimeFormat('da-DK', { day: 'numeric', month: 'short' });
+const dfDayYear = new Intl.DateTimeFormat('da-DK', { day: 'numeric', month: 'short', year: 'numeric' });
+const dfTime = new Intl.DateTimeFormat('da-DK', { hour: '2-digit', minute: '2-digit' });
+const z2 = (n) => String(n).padStart(2, '0');
+const localISO = (d = new Date()) => `${d.getFullYear()}-${z2(d.getMonth() + 1)}-${z2(d.getDate())}`;
+const dateOnly = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+function fmtDate(s) {
+  if (!s) return '';
+  const d = dateOnly(s), today = dateOnly(localISO());
+  const diff = Math.round((today - d) / 86400000);
+  if (diff === 0) return 'i dag';
+  if (diff === 1) return 'i går';
+  return (d.getFullYear() === today.getFullYear() ? dfDay : dfDayYear).format(d);
+}
+const fmtWhen = (ts) => ts ? `${fmtDate(localISO(new Date(ts)))} kl. ${dfTime.format(new Date(ts))}` : '';
+const initials = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const nm = (id) => (P.get(id) || {}).name || 'Ukendt';
+const areaName = (id) => (A.get(String(id)) || {}).name || '';
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const lc = (s) => String(s || '').toLocaleLowerCase('da');
+function randomCode(groups, len, alphabet) {
+  const a = new Uint32Array(groups * len); crypto.getRandomValues(a);
+  const out = [];
+  for (let g = 0; g < groups; g++) {
+    let s = ''; for (let i = 0; i < len; i++) s += alphabet[a[g * len + i] % alphabet.length];
+    out.push(s);
+  }
+  return out.join('-');
+}
+const newInviteCode = () => randomCode(2, 4, 'ABCDEFGHJKMNPQRSTUVWXYZ23456789');
+const newTempPassword = () => randomCode(3, 4, 'abcdefghjkmnpqrstuvwxyz23456789');
+const store = {
+  get(k) { try { return localStorage.getItem('bk.' + k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('bk.' + k, v); } catch { /* ingen lagring */ } }
+};
+
+const ICON = {
+  hjem: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.2 12 4l9 7.2V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z"/></svg>',
+  giv: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 2.5h5a1 1 0 0 1 1 1V8l2 3.5h-11l2-3.5V3.5a1 1 0 0 1 1-1zM4.5 13h15v4h-15zM3 19h18v2.5H3z"/></svg>',
+  boeder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M5 2h14v20l-2.33-1.6L14.33 22 12 20.4 9.67 22l-2.34-1.6L5 22zm3 5v2h8V7zm0 4v2h8v-2zm0 4v2h5v-2z"/></svg>',
+  saldo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M3 8h18v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm6 3v2h6v-2zM5 4h14l2 3H3z"/></svg>',
+  styring: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 2 4 5.2v6C4 16.3 7.4 20.7 12 22c4.6-1.3 8-5.7 8-10.8v-6zm-1.2 13.6-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4z"/></svg>'
+};
+
+/* ---------- Server ---------- */
+class AppError extends Error { constructor(msg, auth) { super(msg); this.auth = !!auth; } }
+function friendly(e) {
+  const msg = String((e && e.message) || '');
+  if (e && e.code === '28000') return new AppError(msg || 'Du er ikke logget ind.', true);
+  if (e && e.code === 'P0001') return new AppError(msg);
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) return new AppError('Ingen forbindelse til serveren. Tjek internettet og prøv igen.');
+  if (/jwt|token|not authenticated/i.test(msg)) return new AppError('Du er blevet logget ud. Log ind igen.', true);
+  return new AppError('Noget gik galt. Prøv igen. (' + (msg || 'ukendt fejl') + ')');
+}
+async function api(fn, args) {
+  let res;
+  try { res = await sb.rpc(fn, args || {}); } catch (e) { throw friendly(e); }
+  if (res.error) throw friendly(res.error);
+  return res.data;
+}
+function withTimeout(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((_, rej) => { t = setTimeout(() => rej(new AppError('Serveren svarer ikke. Prøv igen om lidt.')), ms); })])
+    .finally(() => clearTimeout(t));
+}
+function index() {
+  P = new Map(S.people.map(p => [p.id, p]));
+  A = new Map((S.areas || []).map(a => [String(a.id), a]));
+  S.people.sort((a, b) => coll.compare(a.name, b.name));
+  S.fine_types.sort((a, b) => (a.sort - b.sort) || coll.compare(a.title, b.title));
+}
+async function load(opts = {}) {
+  if (loading) { if (!opts.quiet) reloadQueued = true; return; }
+  loading = true;
+  try {
+    S = await withTimeout(api('app_state'), 20000);
+    index();
+    lastLoad = Date.now();
+    if (!ui.give) ui.give = newDraft();
+    if (opts.quiet && busyUI()) dirty = true; else render();
+    if (S.me.must_change_password && !ui.pwAsked) { ui.pwAsked = true; sheetChangePassword(true); }
+  } catch (e) {
+    if (e.auth) {
+      if (/deaktiveret/i.test(e.message)) renderMessage('Din bruger er deaktiveret', e.message, true);
+      else { await sb.auth.signOut().catch(() => {}); session = null; S = null; ui.authMsg = e.message; render(); }
+    } else if (!S) renderMessage('Kunne ikke hente bødekassen', e.message, false);
+    else if (!opts.quiet) toast(e.message, 'err');
+  } finally {
+    loading = false;
+    if (reloadQueued) { reloadQueued = false; load(); }
+  }
+}
+const busyUI = () => !sheetEl.hidden || (document.activeElement && appEl.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+
+/* ---------- Udledte tal ---------- */
+const me = () => S.me;
+const mePerson = () => P.get(S.me.id) || {};
+const canDecide = (f) => me().can_council && f.status === 'pending' && f.recipient_id !== me().id;
+const canAnnul = (f) => me().can_council && f.status === 'approved' && f.recipient_id !== me().id;
+const toDecide = () => S.fines.filter(canDecide);
+const toConfirm = () => me().can_cash ? S.payments.filter(x => x.status === 'reported' && x.user_id !== me().id) : [];
+const activePeople = () => S.people.filter(p => p.active);
+const hasRoles = () => me().can_council || me().can_cash || me().is_admin;
+function fineState(f) {
+  if (f.status === 'pending') return { key: 'pending', stamp: 'Afventer', text: '' };
+  if (f.status === 'approved') {
+    const paid = f.paid_amount || 0;
+    if (paid >= f.amount) return { key: 'paid', stamp: 'Betalt', text: '' };
+    if (paid > 0) return { key: 'partial', stamp: 'Godkendt', text: `${kr(paid)} af ${kr(f.amount)} betalt` };
+    return { key: 'approved', stamp: 'Godkendt', text: 'Ikke betalt endnu' };
+  }
+  if (f.status === 'rejected') return { key: 'rejected', stamp: 'Afvist', text: '' };
+  if (f.status === 'withdrawn') return { key: 'withdrawn', stamp: 'Trukket tilbage', text: '' };
+  return { key: 'annulled', stamp: 'Annulleret', text: '' };
+}
+function calcLine(f) {
+  const std = f.base_amount * f.quantity;
+  const parts = [];
+  if (f.quantity > 1) parts.push(`${f.quantity} × ${kr(f.base_amount)}`);
+  if (f.amount !== std) parts.push(`beløb rettet fra ${kr(std)}`);
+  return parts.join(' · ');
+}
+
+/* ---------- Routing ---------- */
+const TABS = ['hjem', 'giv', 'boeder', 'saldo', 'styring'];
+function readHash() {
+  const h = decodeURIComponent(location.hash.replace(/^#/, ''));
+  const [tab, sub] = h.split('-');
+  ui.tab = TABS.includes(tab) ? tab : 'hjem';
+  ui.sub = sub || '';
+}
+function go(tab, sub) {
+  const h = sub ? `${tab}-${sub}` : tab;
+  if (location.hash !== '#' + h) location.hash = h; else { render(); window.scrollTo(0, 0); }
+}
+window.addEventListener('hashchange', () => { readHash(); closeSheet(true); render(); window.scrollTo(0, 0); });
+
+/* ---------- Visning ---------- */
+function render() {
+  dirty = false;
+  if (!sb) return;
+  if (!session) return renderAuth();
+  if (!S) { appEl.innerHTML = '<div class="boot"><p class="boot-title">Bødekassen</p><p class="boot-sub">Henter&nbsp;…</p></div>'; return; }
+  if (ui.tab === 'styring' && !hasRoles()) ui.tab = 'hjem';
+  const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewSaldo, styring: viewAdmin };
+  appEl.innerHTML = header() + `<main class="main" id="main">${views[ui.tab]()}</main>` + tabbar();
+}
+function header() {
+  return `<header class="top"><div class="top-in"><a class="brand" href="#hjem">Bødekassen</a>
+    <button class="me-btn" data-act="profile" aria-label="Min profil">${esc(initials(me().name))}</button></div></header>`;
+}
+function tabbar() {
+  const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Saldo']];
+  if (hasRoles()) items.push(['styring', 'Styring']);
+  const badge = toDecide().length + toConfirm().length;
+  return `<nav class="tabs" aria-label="Menu"><div class="tabs-in">${items.map(([k, l]) =>
+    `<a class="tab${ui.tab === k ? ' on' : ''}" href="#${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span>${k === 'styring' && badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('')}</div></nav>`;
+}
+function renderMessage(title, text, withLogout) {
+  appEl.innerHTML = `<div class="auth"><div class="auth-hero"><h1>Bødekassen</h1></div><div class="auth-card">
+    <h2>${esc(title)}</h2><p class="lead" style="margin-top:8px">${esc(text)}</p>
+    <div class="btn-row"><button class="btn primary" data-act="retry">Prøv igen</button>${withLogout ? '<button class="btn ghost" data-act="logout">Log ud</button>' : ''}</div></div></div>`;
+}
+
+/* ---------- Log ind og opret ---------- */
+const heroSlip = `<svg viewBox="0 0 260 150" aria-hidden="true">
+  <g transform="rotate(-5 130 80)"><rect x="24" y="26" width="212" height="108" rx="12" fill="#ffd23f"/>
+  <line x1="58" y1="36" x2="58" y2="124" stroke="#18171c" stroke-width="2.5" stroke-dasharray="5 6" opacity=".3"/>
+  <rect x="74" y="48" width="104" height="9" rx="4.5" fill="#18171c" opacity=".22"/><rect x="74" y="66" width="70" height="9" rx="4.5" fill="#18171c" opacity=".22"/>
+  <text x="218" y="118" text-anchor="end" font-family="Archivo,sans-serif" font-weight="800" font-stretch="75%" font-size="34" fill="#18171c">50 kr.</text></g>
+  <g transform="rotate(14 196 44)"><rect x="150" y="22" width="96" height="40" rx="7" fill="none" stroke="#fff" stroke-width="4"/>
+  <text x="198" y="52" text-anchor="middle" font-family="Archivo,sans-serif" font-weight="800" font-stretch="80%" font-size="26" fill="#fff" letter-spacing="1">BØDE</text></g></svg>`;
+function renderAuth() {
+  const signup = ui.auth === 'signup';
+  const areas = ui.signupAreas || [];
+  appEl.innerHTML = `<div class="auth"><header class="auth-hero">${heroSlip}<h1>Bødekassen</h1>
+    <p>Giv bøder til kollegerne, få dem godkendt af bøderådet, og betal med MobilePay.</p>
+    ${ui.invite ? '<span class="invited">Du er inviteret</span>' : ''}</header>
+    <div class="auth-card">
+      <div class="seg" role="tablist"><button type="button" data-act="auth-mode" data-mode="login" class="${signup ? '' : 'on'}" role="tab" aria-selected="${!signup}">Log ind</button>
+      <button type="button" data-act="auth-mode" data-mode="signup" class="${signup ? 'on' : ''}" role="tab" aria-selected="${signup}">Opret bruger</button></div>
+      ${signup ? `<form data-form="signup" novalidate>
+        <label class="field"><span>Dit navn</span><input class="inp" name="name" autocomplete="name" maxlength="40" required placeholder="Fx Mette K."><small>Det navn kollegerne ser. Brug gerne forbogstavet i efternavnet.</small></label>
+        <label class="field"><span>E-mail</span><input class="inp" name="email" type="email" autocomplete="email" inputmode="email" required></label>
+        <label class="field"><span>Vælg en kode</span><input class="inp" name="password" type="password" autocomplete="new-password" minlength="8" required><small>Mindst 8 tegn.</small></label>
+        <label class="field"><span>Invitationskode</span><input class="inp" name="code" autocomplete="off" autocapitalize="characters" required value="${esc(ui.invite)}" data-act-blur="check-code"></label>
+        <label class="field" id="area-field" ${areas.length ? '' : 'hidden'}><span>Dit område</span>
+          <select class="inp" name="area"><option value="">Vælg område</option>${areas.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
+        <p class="err" id="auth-err" ${ui.authMsg ? '' : 'hidden'}>${esc(ui.authMsg || '')}</p>
+        <button class="btn primary block" type="submit">Opret bruger</button>
+      </form>` : `<form data-form="login" novalidate>
+        <label class="field"><span>E-mail</span><input class="inp" name="email" type="email" autocomplete="username" inputmode="email" required></label>
+        <label class="field"><span>Kode</span><input class="inp" name="password" type="password" autocomplete="current-password" required></label>
+        <p class="err" id="auth-err" ${ui.authMsg ? '' : 'hidden'}>${esc(ui.authMsg || '')}</p>
+        <button class="btn primary block" type="submit">Log ind</button>
+        <p class="muted small" style="margin-top:14px">Glemt koden? Bed en administrator om en ny midlertidig kode.</p>
+      </form>`}
+    </div><p class="auth-foot">Ny her? Du skal have en invitationskode fra bøderådet.</p></div>`;
+  if (signup && ui.invite && !ui.signupAreas) checkCode(ui.invite);
+}
+function authErr(e) {
+  const m = lc(e && e.message), c = (e && e.code) || '';
+  if (c === 'invalid_credentials' || m.includes('invalid login')) return 'Forkert e-mail eller kode.';
+  if (c === 'user_already_exists' || c === 'email_exists' || m.includes('already registered')) return 'Der findes allerede en bruger med den e-mail. Log ind i stedet.';
+  if (c === 'weak_password' || m.includes('password should')) return 'Koden er for svag. Brug mindst 8 tegn.';
+  if (c === 'email_address_invalid' || (m.includes('email') && m.includes('invalid'))) return 'E-mailadressen ser forkert ud.';
+  if (c.startsWith('over_') || m.includes('rate limit') || (e && e.status === 429)) return 'For mange forsøg lige nu. Vent et par minutter og prøv igen.';
+  if (c === 'email_not_confirmed' || m.includes('not confirmed')) return 'E-mailen er ikke bekræftet. Bed administratoren slå "Confirm email" fra i Supabase.';
+  if (c === 'signup_disabled' || m.includes('signups not allowed')) return 'Det er slået fra at oprette nye brugere.';
+  if (m.includes('database error saving new user')) return 'Brugeren kunne ikke oprettes. Tjek invitationskode, navn og område.';
+  if (m.includes('failed to fetch') || m.includes('network')) return 'Ingen forbindelse. Tjek internettet og prøv igen.';
+  return 'Det gik ikke: ' + ((e && e.message) || 'ukendt fejl');
+}
+function showAuthErr(msg) { const el = $('#auth-err'); if (el) { el.textContent = msg; el.hidden = !msg; } ui.authMsg = msg; }
+async function checkCode(code) {
+  if (!code || code.trim().length < 4) return;
+  try {
+    const r = await api('check_signup', { p_code: code.trim() });
+    if (r && r.ok) {
+      ui.signupAreas = r.areas || [];
+      const f = $('#area-field'); const sel = f && $('select', f);
+      if (f && sel) {
+        const cur = sel.value;
+        sel.innerHTML = '<option value="">Vælg område</option>' + ui.signupAreas.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+        sel.value = cur; f.hidden = !ui.signupAreas.length;
+      }
+      if (ui.authMsg && /invitationskode/i.test(ui.authMsg)) showAuthErr('');
+    } else if (r) showAuthErr(r.message);
+  } catch { /* vises ved oprettelse */ }
+}
+async function doSignup(form, btn) {
+  const d = Object.fromEntries(new FormData(form));
+  const name = String(d.name || '').trim(), email = String(d.email || '').trim(), pw = String(d.password || ''), code = String(d.code || '').trim();
+  if (name.length < 2) return showAuthErr('Skriv dit navn.');
+  if (!/^\S+@\S+\.\S+$/.test(email)) return showAuthErr('Skriv en rigtig e-mailadresse.');
+  if (pw.length < 8) return showAuthErr('Koden skal være mindst 8 tegn.');
+  if (!code) return showAuthErr('Skriv invitationskoden.');
+  const chk = await api('check_signup', { p_code: code, p_name: name }).catch(e => ({ ok: false, message: e.message }));
+  if (!chk.ok) {
+    if (chk.areas) ui.signupAreas = chk.areas;
+    return showAuthErr(chk.message);
+  }
+  ui.signupAreas = chk.areas || [];
+  if (ui.signupAreas.length && !d.area) {
+    const f = $('#area-field'); if (f && f.hidden) { checkCode(code); }
+    return showAuthErr('Vælg dit område.');
+  }
+  const meta = { name, invite_code: code };
+  if (d.area) meta.area_id = String(d.area);
+  const { data, error } = await sb.auth.signUp({ email, password: pw, options: { data: meta } });
+  if (error) return showAuthErr(authErr(error));
+  if (!data.session) return showAuthErr('Brugeren er oprettet, men Supabase kræver e-mail-bekræftelse. Bed administratoren slå "Confirm email" fra, og log så ind.');
+  session = data.session; ui.authMsg = ''; ui.invite = '';
+  toast(`Velkommen, ${name}!`);
+  await load();
+}
+async function doLogin(form) {
+  const d = Object.fromEntries(new FormData(form));
+  const email = String(d.email || '').trim(), pw = String(d.password || '');
+  if (!email || !pw) return showAuthErr('Skriv e-mail og kode.');
+  const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+  if (error) return showAuthErr(authErr(error));
+  session = data.session; ui.authMsg = '';
+  await load();
+}
+
+/* ---------- Hjem ---------- */
+function viewHome() {
+  const p = mePerson(), bal = p.balance || 0, waiting = p.reported || 0, toPay = Math.max(0, bal - waiting);
+  let slip;
+  if (bal > 0) {
+    slip = `<section class="balance"><p class="lbl">Du skylder</p><p class="big">${kr(bal)}</p>
+      <p class="sub">Bøder i alt ${kr(p.fined)} · Betalt ${kr(p.paid)}</p>
+      ${waiting ? `<span class="wait">${kr(waiting)} venter på kassereren</span>` : ''}
+      ${toPay > 0 ? `<div><button class="btn dark" data-act="pay">Betal ${kr(toPay)}</button></div>` : ''}</section>`;
+  } else {
+    slip = `<section class="balance zero"><p class="lbl">${bal < 0 ? 'Du har penge til gode' : 'Du skylder ingenting'}</p>
+      <p class="big">${kr(Math.abs(bal))}</p><p class="sub">Bøder i alt ${kr(p.fined)} · Betalt ${kr(p.paid)}</p>
+      ${waiting ? `<span class="wait">${kr(waiting)} venter på kassereren</span>` : ''}</section>`;
+  }
+  const todos = [];
+  const nd = toDecide().length, nc = toConfirm().length;
+  if (nd) todos.push(`<a class="todo" href="#styring-raad"><span class="n">${nd}</span><span class="grow">${nd === 1 ? 'forslag venter' : 'forslag venter'} på bøderådet</span><span class="arrow">›</span></a>`);
+  if (nc) todos.push(`<a class="todo" href="#styring-kasse"><span class="n">${nc}</span><span class="grow">${nc === 1 ? 'betaling skal' : 'betalinger skal'} bekræftes</span><span class="arrow">›</span></a>`);
+  const tips = [];
+  if (me().is_admin) {
+    if (!S.settings.box) tips.push(`<div class="tip warn"><h3>Mangler: MobilePay Box</h3><p>Skriv nummeret på jeres box, så kollegerne kan betale.</p><a class="linkbtn" href="#styring-indstillinger">Gå til indstillinger ›</a></div>`);
+    const council = activePeople().filter(x => x.is_council || x.is_admin).length;
+    if (council < 2) tips.push(`<div class="tip warn"><h3>Vælg bøderådet</h3><p>Ingen kan godkende bøder til sig selv, så vælg mindst 2 personer til bøderådet.</p><a class="linkbtn" href="#styring-brugere">Gå til brugere ›</a></div>`);
+    if (!activePeople().some(x => x.is_cashier)) tips.push(`<div class="tip warn"><h3>Vælg en kasserer</h3><p>Kassereren bekræfter, at pengene er kommet ind i MobilePay Box.</p><a class="linkbtn" href="#styring-brugere">Gå til brugere ›</a></div>`);
+  }
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!standalone && store.get('tip-install') !== 'luk') {
+    tips.push(`<div class="tip"><h3>Læg Bødekassen på hjemmeskærmen</h3><p class="small">iPhone: tryk på Del-knappen i Safari og vælg "Føj til hjemmeskærm". Android: tryk på ⋮ i Chrome og vælg "Føj til startskærm".</p><button class="linkbtn" data-act="tip-close">Luk</button></div>`);
+  }
+  const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
+  const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
+  const myPays = S.payments.filter(x => x.user_id === me().id);
+  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${todos.join('')}${tips.join('')}
+    <section class="sec"><div class="sec-h"><h2>Mine bøder</h2>${mine.length > 4 ? '<a href="#boeder" data-act="filter-link" data-f="mig">Se alle</a>' : ''}</div>
+      ${mine.length ? `<div class="list">${mine.slice(0, 4).map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Du har ingen bøder. Endnu.</p>'}</section>
+    ${myProps.length ? `<section class="sec"><div class="sec-h"><h2>Bøder jeg har givet</h2>${myProps.length > 3 ? '<a href="#boeder" data-act="filter-link" data-f="fra-mig">Se alle</a>' : ''}</div>
+      <div class="list">${myProps.slice(0, 3).map(f => fineCard(f)).join('')}</div></section>` : ''}
+    ${myPays.length ? `<section class="sec"><div class="sec-h"><h2>Mine betalinger</h2></div><div class="rows">${myPays.slice(0, 8).map(x => payRow(x, true)).join('')}</div></section>` : ''}
+    <p class="foot-note">Bødekassen ${VERSION}</p>`;
+}
+const PAY_STATUS = {
+  reported: ['Venter på kassereren', 'amber'], confirmed: ['Modtaget', 'teal'], rejected: ['Ikke modtaget', 'red'],
+  withdrawn: ['Trukket tilbage', ''], cancelled: ['Fortrudt', '']
+};
+const METHOD = { mobilepay: 'MobilePay', kontant: 'Kontant', andet: 'Andet' };
+function payRow(x, own) {
+  const [label, cls] = PAY_STATUS[x.status] || ['', ''];
+  const canWithdraw = own && x.status === 'reported';
+  const note = x.handled_note || x.note;
+  return `<div class="row" style="cursor:default"><span class="grow"><span class="t">${own ? '' : esc(nm(x.user_id)) + ' · '}${kr(x.amount)}</span>
+    <span class="s">${esc(METHOD[x.method] || '')} · ${esc(fmtWhen(x.created_at))}${note ? ' · ' + esc(note) : ''}</span>
+    <span class="tag ${cls}">${label}</span></span>
+    ${canWithdraw ? `<button class="btn ghost sm" data-act="withdraw-pay" data-id="${esc(x.id)}">Træk tilbage</button>` : ''}</div>`;
+}
+
+/* ---------- Bødekort ---------- */
+function fineCard(f, opts = {}) {
+  const st = fineState(f), calc = calcLine(f), self = f.recipient_id === f.proposer_id;
+  const actions = [];
+  if (opts.actions === false) { /* ingen knapper */ } else {
+  if (f.status === 'pending' && f.proposer_id === me().id) actions.push(`<button class="btn ghost sm" data-act="withdraw-fine" data-id="${esc(f.id)}">Træk tilbage</button>`);
+  if (canDecide(f)) {
+    actions.unshift(`<button class="btn danger sm" data-act="decide" data-id="${esc(f.id)}" data-ok="0">Afvis</button>`);
+    actions.unshift(`<button class="btn ok sm" data-act="decide" data-id="${esc(f.id)}" data-ok="1">Godkend</button>`);
+  } else if (f.status === 'pending' && me().can_council && f.recipient_id === me().id) {
+    actions.push('<span class="muted small">Et andet medlem af bøderådet skal godkende denne.</span>');
+  }
+  if (canAnnul(f)) actions.push(`<button class="linkbtn" data-act="annul" data-id="${esc(f.id)}">Annullér bøden</button>`);
+  }
+  let decided = '';
+  if (f.status === 'approved' && f.decided_by) decided = `Godkendt af ${esc(nm(f.decided_by))}${f.decided_by === f.proposer_id ? ' (med det samme)' : ''}`;
+  if (f.status === 'rejected') decided = `Afvist af ${esc(nm(f.decided_by))}`;
+  if (f.status === 'annulled') decided = `Annulleret af ${esc(nm(f.decided_by))}`;
+  if (f.status === 'withdrawn') decided = `Trukket tilbage af ${esc(nm(f.proposer_id))}`;
+  const pct = f.status === 'approved' ? Math.min(100, Math.round(100 * (f.paid_amount || 0) / f.amount)) : 0;
+  const search = lc([nm(f.recipient_id), nm(f.proposer_id), f.title, f.reason].join(' '));
+  return `<article class="slip st-${st.key}" data-s="${esc(search)}">
+    <div class="slip-top"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">${self ? 'gav sig selv' : 'fik'}</span></div><div class="slip-amt">${kr(f.amount)}</div></div>
+    <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}
+    <p class="slip-reason">${esc(f.reason)}</p>
+    <div class="slip-meta"><span>${self ? '' : `Fra ${esc(nm(f.proposer_id))} · `}${esc(fmtDate(f.happened_on))}</span><span class="stamp ${st.key}">${st.stamp}</span></div>
+    ${st.text || decided ? `<p class="slip-note">${[decided, esc(st.text)].filter(Boolean).join(' · ')}${f.decision_note ? `<br>Note: ${esc(f.decision_note)}` : ''}</p>` : ''}
+    ${st.key === 'partial' ? `<div class="progress" aria-hidden="true"><i style="width:${pct}%"></i></div>` : ''}
+    ${actions.length ? `<div class="btn-row">${actions.join('')}</div>` : ''}</article>`;
+}
+
+/* ---------- Giv bøde ---------- */
+function newDraft() {
+  return { to: null, type: null, qty: 1, custom: false, amount: '', reason: '', date: S ? S.today : localISO(), approve: true };
+}
+function draftAmount() {
+  const g = ui.give, t = S.fine_types.find(x => x.id === g.type);
+  if (!t) return 0;
+  if (g.custom) return parseInt(g.amount, 10) || 0;
+  return t.amount * (parseInt(g.qty, 10) || 0);
+}
+function viewGive() {
+  if (ui.giveDone) {
+    const d = ui.giveDone;
+    return `<div class="done"><h2>${d.approved ? 'Bøden er givet' : 'Forslaget er sendt'}</h2>
+      <p>${esc(d.name)} · ${esc(d.title)} · ${kr(d.amount)}</p>
+      <p class="small" style="margin-top:6px">${d.approved ? 'Den er godkendt med det samme.' : 'Bøderådet skal godkende den, før den tæller.'}</p>
+      <div class="btn-row"><button class="btn dark" data-act="give-again">Giv en bøde mere</button><a class="btn ghost" href="#boeder">Se bøderne</a></div></div>`;
+  }
+  const g = ui.give;
+  const allowSelf = S.settings.allow_self_fine;
+  const people = activePeople().filter(p => allowSelf || p.id !== me().id);
+  const types = S.fine_types.filter(t => t.active);
+  const person = g.to && P.get(g.to), type = g.type && types.find(t => t.id === g.type);
+  const total = draftAmount();
+  const showApprove = me().can_council && person && person.id !== me().id;
+  const step1 = person
+    ? `<div class="picked"><span class="av">${esc(initials(person.name))}</span><span class="grow">${esc(person.name)}${person.id === me().id ? ' (dig selv)' : ''}</span><button type="button" class="linkbtn" data-act="give-clear" data-k="to">Skift</button></div>`
+    : `<input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#give-people" aria-label="Søg efter kollega">
+       <div class="rows scroll-box" id="give-people">${people.map(p => `<button type="button" class="row" data-act="give-to" data-id="${esc(p.id)}" data-s="${esc(lc(p.name + ' ' + areaName(p.area_id)))}">
+         <span class="av">${esc(initials(p.name))}</span><span class="grow"><span class="t">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</span>${p.area_id ? `<span class="s">${esc(areaName(p.area_id))}</span>` : ''}</span></button>`).join('')}</div>`;
+  const step2 = type
+    ? `<div class="picked"><span class="grow">${esc(type.title)}</span><span class="num">${kr(type.amount)}</span><button type="button" class="linkbtn" data-act="give-clear" data-k="type">Skift</button></div>`
+    : `<input class="inp search" type="search" placeholder="Søg i bødelisten" data-filter="#give-types" aria-label="Søg i bødelisten">
+       <div class="rows scroll-box" id="give-types">${types.map(t => `<button type="button" class="row" data-act="give-type" data-id="${esc(t.id)}" data-s="${esc(lc(t.title + ' ' + t.description))}">
+         <span class="grow"><span class="t">${esc(t.title)}${t.is_example ? ' <span class="tag amber">Eksempel</span>' : ''}</span>${t.description ? `<span class="s">${esc(t.description)}</span>` : ''}</span><span class="r num">${kr(t.amount)}</span></button>`).join('')}</div>`;
+  return `<h1 class="page-title">Giv en bøde</h1><p class="lead">Vælg fra bødelisten og skriv, hvad der skete. Alle kan se, hvem der gav bøden.</p>
+    <form data-form="give" novalidate>
+    <div class="step"><div class="step-h"><b>1</b><h2>Hvem?</h2></div>${step1}</div>
+    <div class="step"><div class="step-h"><b>2</b><h2>Hvilken bøde?</h2></div>${step2}</div>
+    ${type ? `<div class="step"><div class="step-h"><b>3</b><h2>Antal</h2></div>
+      ${g.custom ? `<label class="field"><span>Beløb i kr.</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${esc(g.amount)}" data-draft="amount"><small>Standard er ${kr(type.amount)}. <button type="button" class="linkbtn" data-act="give-custom" data-on="0">Brug antal i stedet</button></small></label>`
+      : `<div class="qty"><button type="button" class="btn ghost" data-act="qty" data-d="-1" aria-label="Færre">−</button>
+          <input class="inp" name="qty" inputmode="numeric" pattern="[0-9]*" value="${esc(g.qty)}" data-draft="qty" aria-label="Antal">
+          <button type="button" class="btn ghost" data-act="qty" data-d="1" aria-label="Flere">+</button>
+          <span class="muted">× ${kr(type.amount)}</span></div>
+        <p class="small muted" style="margin-top:8px">Fx dobbelt bøde (2), antal minutter eller antal ting. <button type="button" class="linkbtn" data-act="give-custom" data-on="1">Skriv et andet beløb</button></p>`}
+    </div>
+    <div class="step"><div class="step-h"><b>4</b><h2>Hvad skete der?</h2></div>
+      <label class="field"><textarea class="inp" name="reason" maxlength="500" placeholder="Skriv kort, hvad der skete" data-draft="reason" aria-label="Begrundelse">${esc(g.reason)}</textarea></label>
+      <label class="field"><span>Hvornår?</span><input class="inp" type="date" name="date" value="${esc(g.date)}" max="${esc(S.today)}" data-draft="date"></label>
+    </div>
+    <div class="total"><span>I alt</span><b id="give-total">${kr(total)}</b></div>
+    ${showApprove ? `<label class="check"><input type="checkbox" name="approve" ${g.approve ? 'checked' : ''} data-draft="approve"><span><b>Godkend med det samme</b><br><span class="small muted">Du sidder i bøderådet. Slå fra, hvis en anden skal se på den først.</span></span></label>` : ''}
+    <p class="err" id="give-err" hidden></p>
+    <button class="btn primary block" type="submit">${showApprove && g.approve ? 'Giv bøden' : 'Send forslag til bøderådet'}</button>` : ''}
+    </form>`;
+}
+async function submitGive() {
+  const g = ui.give, err = $('#give-err');
+  const show = (m) => { if (err) { err.textContent = m; err.hidden = !m; } };
+  const type = S.fine_types.find(t => t.id === g.type), person = P.get(g.to);
+  const qty = g.custom ? 1 : parseInt(g.qty, 10);
+  const amount = draftAmount();
+  if (!person) return show('Vælg hvem der skal have bøden.');
+  if (!type) return show('Vælg en bøde fra listen.');
+  if (!g.custom && (!qty || qty < 1 || qty > 999)) return show('Antal skal være mellem 1 og 999.');
+  if (!amount || amount < 1 || amount > 10000) return show('Beløbet skal være mellem 1 og 10.000 kr.');
+  if (String(g.reason).trim().length < 3) return show('Skriv kort, hvad der skete (mindst 3 tegn).');
+  const approve = !!(me().can_council && person.id !== me().id && g.approve);
+  await api('propose_fine', { p_recipient: person.id, p_type: type.id, p_quantity: qty, p_amount: amount, p_reason: String(g.reason).trim(), p_date: g.date || S.today, p_approve_now: approve });
+  ui.giveDone = { name: person.name, title: type.title, amount, approved: approve };
+  ui.give = newDraft();
+  await load();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- Bøder ---------- */
+const FILTERS = [['alle', 'Alle'], ['afventer', 'Afventer'], ['ubetalt', 'Ikke betalt'], ['betalt', 'Betalt'], ['mig', 'Til mig'], ['fra-mig', 'Fra mig'], ['afvist', 'Afvist']];
+function filterFines(key) {
+  const id = me().id;
+  return S.fines.filter(f => {
+    const st = fineState(f).key;
+    switch (key) {
+      case 'afventer': return st === 'pending';
+      case 'ubetalt': return st === 'approved' || st === 'partial';
+      case 'betalt': return st === 'paid';
+      case 'mig': return f.recipient_id === id;
+      case 'fra-mig': return f.proposer_id === id;
+      case 'afvist': return ['rejected', 'withdrawn', 'annulled'].includes(st);
+      default: return true;
+    }
+  });
+}
+function viewFines() {
+  const list = filterFines(ui.filter);
+  const counts = { afventer: filterFines('afventer').length };
+  return `<h1 class="page-title">Bøder</h1><p class="lead">Alle bøder, også dem der venter på bøderådet.</p>
+    <div class="chips" role="tablist">${FILTERS.map(([k, l]) => `<button class="chip${ui.filter === k ? ' on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'afventer' && counts.afventer ? ` <span class="n">${counts.afventer}</span>` : ''}</button>`).join('')}</div>
+    <input class="inp search" type="search" placeholder="Søg navn, bøde eller tekst" data-filter="#fine-list" aria-label="Søg i bøderne">
+    ${list.length ? `<div class="list" id="fine-list">${list.slice(0, ui.limit).map(f => fineCard(f)).join('')}</div>
+      ${list.length > ui.limit ? `<div class="btn-row"><button class="btn ghost block" data-act="more">Vis flere (${list.length - ui.limit} til)</button></div>` : ''}`
+      : '<p class="empty">Ingen bøder her.</p>'}`;
+}
+
+/* ---------- Saldo ---------- */
+function viewSaldo() {
+  const people = S.people.filter(p => p.active || p.balance);
+  const shown = people.filter(p => ui.saldoArea === 'alle' || String(p.area_id) === ui.saldoArea)
+    .sort((a, b) => (b.balance - a.balance) || coll.compare(a.name, b.name));
+  const sum = (k) => shown.reduce((s, p) => s + Math.max(0, p[k] || 0), 0);
+  const areas = (S.areas || []).filter(a => a.active);
+  return `<h1 class="page-title">Saldo</h1><p class="lead">Hvor meget hver person skylder, og hvor meget de har betalt i alt.</p>
+    <div class="stats"><div class="stat"><span>Skylder i alt</span><b>${kr(sum('balance'))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(sum('paid'))}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(sum('fined'))}</b></div></div>
+    ${areas.length ? `<div class="chips"><button class="chip${ui.saldoArea === 'alle' ? ' on' : ''}" data-act="saldo-area" data-a="alle">Alle</button>${areas.map(a => `<button class="chip${ui.saldoArea === String(a.id) ? ' on' : ''}" data-act="saldo-area" data-a="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>` : ''}
+    <input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#saldo-list" aria-label="Søg efter navn">
+    ${shown.length ? `<div class="rows" id="saldo-list">${shown.map(p => `<button class="row" data-act="person" data-id="${esc(p.id)}" data-s="${esc(lc(p.name))}">
+      <span class="av">${esc(initials(p.name))}</span><span class="grow"><span class="t">${esc(p.name)}${p.active ? '' : ' <span class="tag">Stoppet</span>'}</span>
+      <span class="s">Betalt ${kr(p.paid)} af ${kr(p.fined)}${p.reported ? ` · ${kr(p.reported)} venter` : ''}${p.area_id && ui.saldoArea === 'alle' ? ' · ' + esc(areaName(p.area_id)) : ''}</span></span>
+      <span class="r"><span class="num ${p.balance > 0 ? 'owe' : p.balance < 0 ? 'plus' : ''}">${kr(Math.abs(p.balance))}</span><span class="s">${p.balance > 0 ? 'skylder' : p.balance < 0 ? 'til gode' : 'skylder intet'}</span></span></button>`).join('')}</div>`
+      : '<p class="empty">Ingen personer her.</p>'}`;
+}
+
+/* ---------- Styring ---------- */
+function adminSubs() {
+  const subs = [];
+  if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length]);
+  if (me().can_cash) subs.push(['kasse', 'Kasse', toConfirm().length]);
+  if (me().is_admin) subs.push(['brugere', 'Brugere'], ['liste', 'Bødeliste'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
+  return subs;
+}
+function viewAdmin() {
+  const subs = adminSubs();
+  if (!subs.some(([k]) => k === ui.sub)) ui.sub = subs[0][0];
+  const body = { raad: viewCouncil, kasse: viewCash, brugere: viewUsers, liste: viewTypes, indstillinger: viewSettings, log: viewLog }[ui.sub]();
+  if (subs.length === 1) return body;
+  return `<nav class="subnav" aria-label="Styring">${subs.map(([k, l, n]) => `<a class="chip${ui.sub === k ? ' on' : ''}" href="#styring-${k}">${l}${n ? ` <span class="n">${n}</span>` : ''}</a>`).join('')}</nav>${body}`;
+}
+function viewCouncil() {
+  const pending = S.fines.filter(f => f.status === 'pending').slice().reverse();
+  const recent = S.fines.filter(f => f.status !== 'pending' && f.decided_at && f.status !== 'withdrawn')
+    .sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).slice(0, 10);
+  return `<h1 class="page-title">Bøderådet</h1><p class="lead">Én godkendelse er nok. Du kan godkende bøder, du selv har givet, men ikke bøder til dig selv. Du kan rette beløbet, når du godkender.</p>
+    <section class="sec"><div class="sec-h"><h2>Venter (${pending.length})</h2></div>${pending.length ? `<div class="list">${pending.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen forslag venter. Godt arbejde.</p>'}</section>
+    ${recent.length ? `<section class="sec"><div class="sec-h"><h2>Senest behandlet</h2></div><div class="list">${recent.map(f => fineCard(f)).join('')}</div></section>` : ''}`;
+}
+function viewCash() {
+  const waiting = S.payments.filter(x => x.status === 'reported');
+  const handled = S.payments.filter(x => x.status !== 'reported' && x.status !== 'withdrawn').slice(0, 15);
+  const total = S.people.reduce((s, p) => s + (p.paid || 0), 0);
+  const out = S.people.reduce((s, p) => s + Math.max(0, p.balance || 0), 0);
+  const wait = waiting.reduce((s, x) => s + x.amount, 0);
+  return `<h1 class="page-title">Kassen</h1><p class="lead">Sammenlign med MobilePay Box, og bekræft det, der er kommet ind. Du kan ikke bekræfte din egen betaling.</p>
+    <div class="stats"><div class="stat"><span>Udestående</span><b>${kr(out)}</b></div><div class="stat"><span>Indbetalt</span><b>${kr(total)}</b></div><div class="stat"><span>Venter</span><b>${kr(wait)}</b></div></div>
+    <button class="btn primary block" data-act="register-pay">Registrér en betaling</button>
+    <section class="sec"><div class="sec-h"><h2>Skal bekræftes (${waiting.length})</h2></div>
+      ${waiting.length ? `<div class="rows">${waiting.map(x => `<div class="row" style="cursor:default"><span class="av">${esc(initials(nm(x.user_id)))}</span>
+        <span class="grow"><span class="t">${esc(nm(x.user_id))} · ${kr(x.amount)}</span><span class="s">${esc(fmtWhen(x.created_at))}${x.note ? ' · ' + esc(x.note) : ''}</span></span>
+        ${x.user_id === me().id ? '<span class="s">En anden skal bekræfte</span>' : `<button class="btn ok sm" data-act="handle-pay" data-id="${esc(x.id)}">Tjek</button>`}</div>`).join('')}</div>`
+      : '<p class="empty">Ingen betalinger venter.</p>'}</section>
+    ${handled.length ? `<section class="sec"><div class="sec-h"><h2>Seneste betalinger</h2></div><div class="rows">${handled.map(x => payRow(x, false)).join('')}</div>
+      <p class="small muted" style="margin-top:8px">Tryk på en person under Saldo for at se alle deres betalinger eller fortryde en.</p></section>` : ''}`;
+}
+function viewUsers() {
+  const link = inviteLink();
+  return `<h1 class="page-title">Brugere</h1>
+    <div class="tip"><h3>Inviter kolleger</h3><p class="small">Del linket. Den, der har linket, kan oprette sig. Skift koden under Indstillinger, hvis den er kommet ud.</p>
+      <p class="code-show">${esc(S.settings.invite_code)}</p>
+      <div class="btn-row"><button class="btn dark sm" data-act="copy" data-text="${esc(link)}">Kopiér invitationslink</button><button class="btn ghost sm" data-act="copy" data-text="${esc(S.settings.invite_code)}">Kopiér kode</button></div></div>
+    <section class="sec"><div class="sec-h"><h2>Alle (${S.people.length})</h2></div>
+    <input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#user-list" aria-label="Søg efter navn">
+    <div class="rows" id="user-list">${S.people.map(p => `<button class="row" data-act="person" data-id="${esc(p.id)}" data-s="${esc(lc(p.name + ' ' + (p.email || '')))}">
+      <span class="av">${esc(initials(p.name))}</span><span class="grow"><span class="t">${esc(p.name)}</span><span class="s">${esc(p.email || '')}</span>
+      <span>${roleTags(p)}${p.area_id ? `<span class="tag">${esc(areaName(p.area_id))}</span>` : '<span class="tag amber">Intet område</span>'}${p.active ? '' : '<span class="tag red">Deaktiveret</span>'}</span></span></button>`).join('')}</div></section>`;
+}
+function roleTags(p) {
+  return (p.is_admin ? '<span class="tag red">Admin</span>' : '') + (p.is_council ? '<span class="tag teal">Bøderåd</span>' : '') + (p.is_cashier ? '<span class="tag amber">Kasserer</span>' : '');
+}
+function inviteLink() { return `${location.origin}${location.pathname}?kode=${encodeURIComponent(S.settings.invite_code || '')}`; }
+function viewTypes() {
+  const act = S.fine_types.filter(t => t.active), arc = S.fine_types.filter(t => !t.active);
+  const ex = act.filter(t => t.is_example).length;
+  return `<h1 class="page-title">Bødelisten</h1><p class="lead">${act.length} bøder. Ændringer gælder kun nye bøder; gamle bøder beholder navn og beløb.</p>
+    ${ex ? `<div class="banner">${ex} bøder er eksempler. Fjern dem, når jeres egen liste er på plads.<br><button class="btn ghost sm" data-act="remove-examples">Fjern eksemplerne</button></div>` : ''}
+    <button class="btn primary block" data-act="edit-type">Tilføj en bøde</button>
+    <input class="inp search" type="search" placeholder="Søg i bødelisten" data-filter="#type-list" style="margin-top:14px" aria-label="Søg i bødelisten">
+    <div class="rows" id="type-list">${act.map(typeRow).join('')}</div>
+    ${arc.length ? `<section class="sec"><div class="sec-h"><h2>Arkiveret (${arc.length})</h2></div><div class="rows">${arc.map(typeRow).join('')}</div></section>` : ''}`;
+}
+const typeRow = (t) => `<button class="row" data-act="edit-type" data-id="${esc(t.id)}" data-s="${esc(lc(t.title))}"><span class="grow"><span class="t">${esc(t.title)}${t.is_example ? ' <span class="tag amber">Eksempel</span>' : ''}</span>${t.description ? `<span class="s">${esc(t.description)}</span>` : ''}</span><span class="r num">${kr(t.amount)}</span></button>`;
+function viewSettings() {
+  const s = S.settings, areas = S.areas || [];
+  return `<h1 class="page-title">Indstillinger</h1>
+    <form data-form="settings" novalidate>
+      <section class="sec"><div class="sec-h"><h2>MobilePay</h2></div>
+        <label class="field"><span>Box-nummer</span><input class="inp" name="box" value="${esc(s.box)}" autocapitalize="characters" placeholder="Fx 6395FF"><small>4 cifre og 2 bogstaver. Står i MobilePay under jeres box.</small></label>
+        <label class="field"><span>Link til boxen (valgfrit)</span><input class="inp" name="link" type="url" value="${esc(s.link)}" placeholder="https://…"><small>Det link, du får under "Del" i boxen. Så kan kollegerne trykke sig direkte til MobilePay.</small></label>
+        <label class="field"><span>Tekst i MobilePay-beskeden</span><input class="inp" name="pay_note" value="${esc(s.pay_note)}" maxlength="60"><small>Kollegerne bliver bedt om at skrive denne tekst og deres navn, fx "${esc(s.pay_note || 'Bøde')} – Mette K."</small></label>
+      </section>
+      <section class="sec"><div class="sec-h"><h2>Tilmelding og regler</h2></div>
+        <label class="field"><span>Invitationskode</span><input class="inp" name="code" value="${esc(s.invite_code)}" autocapitalize="characters" required><small>Mindst 6 tegn. Når den skiftes, kan gamle links ikke længere bruges til at oprette sig.</small></label>
+        <button type="button" class="btn ghost sm" data-act="new-invite">Lav en ny tilfældig kode</button>
+        <label class="check" style="margin-top:14px"><input type="checkbox" name="self" ${s.allow_self_fine ? 'checked' : ''}><span><b>Man må give sig selv en bøde</b><br><span class="small muted">Fx hvis man selv melder, at man har glemt noget.</span></span></label>
+      </section>
+      <p class="err" id="settings-err" hidden></p>
+      <button class="btn primary block" type="submit">Gem indstillinger</button>
+    </form>
+    <section class="sec"><div class="sec-h"><h2>Områder</h2><button class="linkbtn" data-act="edit-area">Tilføj område</button></div>
+      ${areas.length ? `<div class="rows">${areas.map(a => `<button class="row" data-act="edit-area" data-id="${esc(a.id)}"><span class="grow"><span class="t">${esc(a.name)}${a.active ? '' : ' <span class="tag">Arkiveret</span>'}</span>
+        <span class="s">${plural(S.people.filter(p => String(p.area_id) === String(a.id)).length, 'person', 'personer')}</span></span></button>`).join('')}</div>` : '<p class="empty">Ingen områder.</p>'}</section>
+    <p class="foot-note">Bødekassen ${VERSION} · Data ligger i Supabase i EU</p>`;
+}
+function viewLog() {
+  const ev = S.events || [];
+  return `<h1 class="page-title">Log</h1><p class="lead">Hvem har godkendt, afvist, rettet og bekræftet hvad. De seneste 300 hændelser.</p>
+    ${ev.length ? `<div class="rows">${ev.map(e => `<div class="row" style="cursor:default"><span class="grow"><span class="t" style="font-weight:500">${esc(e.text)}</span><span class="s">${esc(fmtWhen(e.at))}</span></span></div>`).join('')}</div>` : '<p class="empty">Intet endnu.</p>'}`;
+}
+
+/* ---------- Ark (dialoger) ---------- */
+let lastFocus = null;
+function openSheet(kind, title, body) {
+  lastFocus = document.activeElement;
+  ui.sheetKind = kind;
+  sheetEl.innerHTML = `<div class="sheet-bg" data-act="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2><button class="x" data-act="close-sheet" aria-label="Luk">×</button></div><div class="sheet-body">${body}</div></div>`;
+  sheetEl.hidden = false;
+  document.body.classList.add('noscroll');
+  const first = $('.sheet-body input:not([type=hidden]), .sheet-body textarea, .sheet-body select', sheetEl);
+  if (first && !first.readOnly && window.matchMedia('(pointer:fine)').matches) first.focus(); else $('.x', sheetEl).focus();
+}
+function closeSheet(silent) {
+  if (sheetEl.hidden) return;
+  sheetEl.hidden = true; sheetEl.innerHTML = ''; ui.sheetKind = '';
+  document.body.classList.remove('noscroll');
+  if (!silent && dirty) render();
+  if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+}
+const sheetErr = (msg) => { const el = $('.sheet .err', sheetEl); if (el) { el.textContent = msg; el.hidden = !msg; } else toast(msg, 'err'); };
+
+function sheetPay() {
+  const p = mePerson(), s = S.settings;
+  const amount = Math.max(0, (p.balance || 0) - (p.reported || 0));
+  const msgText = `${s.pay_note || 'Bøde'} – ${me().name}`;
+  if (!s.box && !s.link) {
+    return openSheet('pay', 'Betal din bøde', `<p class="lead">Kassereren har ikke lagt MobilePay Box ind endnu. Spørg kassereren, eller betal kontant til kassereren, som så registrerer det.</p>`);
+  }
+  openSheet('pay', 'Betal din bøde', `
+    <div class="paybox"><p>MobilePay Box</p>${s.box ? `<p class="boxnr">${esc(s.box)}</p>` : ''}
+      <div class="btn-row" style="justify-content:center">${s.link && /^https:\/\//.test(s.link) ? `<a class="btn dark" href="${esc(s.link)}" target="_blank" rel="noopener">Åbn MobilePay</a>` : ''}${s.box ? `<button class="btn ghost" data-act="copy" data-text="${esc(s.box)}">Kopiér nummer</button>` : ''}</div></div>
+    <ol class="steps"><li>${s.link ? 'Tryk "Åbn MobilePay", eller åbn' : 'Åbn'} MobilePay, vælg <b>Box</b> og søg efter <b>${esc(s.box || 'boxen')}</b>.</li>
+      <li>Betal <b id="pay-amt">${kr(amount)}</b> og skriv <b>${esc(msgText)}</b> i beskeden.</li>
+      <li>Kom tilbage hertil og tryk "Jeg har betalt". Kassereren bekræfter, når pengene er kommet.</li></ol>
+    <form data-form="report-pay" novalidate><label class="field"><span>Beløb du har betalt</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${amount || ''}"></label>
+      <p class="err" hidden></p><button class="btn primary block" type="submit">Jeg har betalt</button></form>`);
+}
+function sheetDecide(f, ok) {
+  const std = f.base_amount * f.quantity;
+  openSheet('decide', ok ? 'Godkend bøden' : 'Afvis bøden', `${fineCard(f, { actions: false })}
+    <form data-form="decide" data-id="${esc(f.id)}" data-ok="${ok ? 1 : 0}" novalidate style="margin-top:16px">
+      ${ok ? `<label class="field"><span>Beløb i kr.</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${esc(f.amount)}"><small>Foreslået: ${kr(f.amount)}${f.amount !== std ? ` (standard ${kr(std)})` : ''}. Ret fx til det dobbelte, hvis det er gentaget.</small></label>` : ''}
+      <label class="field"><span>Note (valgfri)</span><textarea class="inp" name="note" maxlength="300" placeholder="${ok ? 'Fx: Tredje gang i denne måned' : 'Fx: Mødet var aflyst'}"></textarea></label>
+      <p class="err" hidden></p>
+      <button class="btn ${ok ? 'ok' : 'danger'} block" type="submit">${ok ? 'Godkend' : 'Afvis'}</button></form>`);
+}
+function sheetAnnul(f) {
+  openSheet('annul', 'Annullér bøden', `<p class="lead">Brug det, hvis bøden var en fejl. Den tæller så ikke længere med, og betalte penge bliver til penge til gode.</p>
+    <form data-form="annul" data-id="${esc(f.id)}" novalidate><label class="field"><span>Hvorfor?</span><textarea class="inp" name="note" maxlength="300" required></textarea></label>
+    <p class="err" hidden></p><button class="btn danger block" type="submit">Annullér ${esc(f.title)}</button></form>`);
+}
+function sheetHandlePay(x) {
+  const p = P.get(x.user_id) || {};
+  openSheet('handle-pay', 'Tjek betaling', `<p class="lead"><b>${esc(nm(x.user_id))}</b> har meldt, at de har betalt <b>${kr(x.amount)}</b> ${esc(fmtWhen(x.created_at))}.${x.note ? ` Besked: ${esc(x.note)}` : ''}</p>
+    <p class="small muted" style="margin-bottom:14px">Skylder i alt ${kr(p.balance)} før denne betaling.</p>
+    <form data-form="handle-pay" data-id="${esc(x.id)}" novalidate>
+      <label class="field"><span>Modtaget beløb i kr.</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${esc(x.amount)}"><small>Ret beløbet, hvis der er kommet et andet beløb ind.</small></label>
+      <label class="field"><span>Note (valgfri)</span><input class="inp" name="note" maxlength="300"></label>
+      <p class="err" hidden></p>
+      <div class="btn-row"><button class="btn ok" type="submit" data-ok="1">Modtaget</button><button class="btn danger" type="submit" data-ok="0">Ikke modtaget</button></div></form>`);
+}
+function sheetRegisterPay(userId) {
+  const people = S.people.filter(p => p.id !== me().id && (p.active || p.balance));
+  openSheet('register-pay', 'Registrér en betaling', `<p class="lead">Til kontanter, eller hvis nogen har betalt uden at melde det i appen. Betalingen tæller med det samme.</p>
+    <form data-form="register-pay" novalidate>
+      <label class="field"><span>Hvem har betalt?</span><select class="inp" name="user"><option value="">Vælg person</option>${people.map(p => `<option value="${esc(p.id)}" ${p.id === userId ? 'selected' : ''}>${esc(p.name)}${p.balance > 0 ? ` (skylder ${kr(p.balance)})` : ''}</option>`).join('')}</select></label>
+      <label class="field"><span>Beløb i kr.</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${userId && P.get(userId) && P.get(userId).balance > 0 ? esc(P.get(userId).balance) : ''}"></label>
+      <div class="field"><span class="field-l">Hvordan?</span><div class="seg" role="radiogroup">${Object.entries(METHOD).map(([k, l], i) => `<button type="button" class="${i === 1 ? 'on' : ''}" data-act="seg" data-name="method" data-v="${k}">${l}</button>`).join('')}</div><input type="hidden" name="method" value="kontant"></div>
+      <label class="field"><span>Note (valgfri)</span><input class="inp" name="note" maxlength="300"></label>
+      <p class="err" hidden></p><button class="btn primary block" type="submit">Registrér</button></form>`);
+}
+function sheetCancelPay(x) {
+  openSheet('cancel-pay', 'Fortryd betaling', `<p class="lead">${esc(nm(x.user_id))} · ${kr(x.amount)} · ${esc(fmtWhen(x.created_at))}. Betalingen tæller så ikke længere med.</p>
+    <form data-form="cancel-pay" data-id="${esc(x.id)}" novalidate><label class="field"><span>Hvorfor?</span><input class="inp" name="note" maxlength="300" required></label>
+    <p class="err" hidden></p><button class="btn danger block" type="submit">Fortryd betalingen</button></form>`);
+}
+function sheetPerson(id) {
+  const p = P.get(id); if (!p) return;
+  const fines = S.fines.filter(f => f.recipient_id === id);
+  const pays = S.payments.filter(x => x.user_id === id);
+  const isMe = id === me().id;
+  const areas = (S.areas || []);
+  let admin = '';
+  if (me().is_admin) {
+    admin = `<section class="sec"><div class="sec-h"><h2>Administration</h2></div>
+      <form data-form="roles" data-id="${esc(id)}" novalidate><div class="switches">
+        <label class="check"><input type="checkbox" name="council" ${p.is_council ? 'checked' : ''}><span><b>Bøderåd</b><br><span class="small muted">Kan godkende og afvise bøder.</span></span></label>
+        <label class="check"><input type="checkbox" name="cashier" ${p.is_cashier ? 'checked' : ''}><span><b>Kasserer</b><br><span class="small muted">Bekræfter betalinger og registrerer kontanter.</span></span></label>
+        <label class="check"><input type="checkbox" name="admin" ${p.is_admin ? 'checked' : ''}><span><b>Administrator</b><br><span class="small muted">Har alle rettigheder, også brugere og bødeliste.</span></span></label></div>
+        <label class="field"><span>Område</span><select class="inp" name="area"><option value="">Intet område</option>${areas.map(a => `<option value="${esc(a.id)}" ${String(a.id) === String(p.area_id) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Navn</span><input class="inp" name="name" value="${esc(p.name)}" maxlength="40"></label>
+        <p class="err" hidden></p><button class="btn primary block" type="submit">Gem ændringer</button></form>
+      ${isMe ? '' : `<div class="btn-row"><button class="btn ghost" data-act="reset-pw" data-id="${esc(id)}">Lav ny midlertidig kode</button>
+        <button class="btn danger" data-act="set-active" data-id="${esc(id)}" data-v="${p.active ? 0 : 1}">${p.active ? 'Deaktivér' : 'Genaktivér'}</button></div>`}
+      ${p.email ? `<p class="small muted" style="margin-top:10px">E-mail: ${esc(p.email)}</p>` : ''}</section>`;
+  }
+  openSheet('person', p.name, `<p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p>
+    <div class="stats" style="margin-top:12px"><div class="stat"><span>${p.balance < 0 ? 'Til gode' : 'Skylder'}</span><b>${kr(Math.abs(p.balance || 0))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(p.paid)}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(p.fined)}</b></div></div>
+    ${me().can_cash && !isMe ? `<button class="btn primary block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${esc(p.name.split(' ')[0])}</button>` : ''}
+    ${admin}
+    <section class="sec"><div class="sec-h"><h2>Bøder (${fines.length})</h2></div>${fines.length ? `<div class="list">${fines.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen bøder.</p>'}</section>
+    ${pays.length ? `<section class="sec"><div class="sec-h"><h2>Betalinger</h2></div><div class="rows">${pays.map(x => payRow(x, false).replace('</div>', '') + (me().can_cash && !isMe && x.status === 'confirmed' ? `<button class="btn ghost sm" data-act="cancel-pay" data-id="${esc(x.id)}">Fortryd</button>` : '') + '</div>').join('')}</div></section>` : ''}`);
+}
+function sheetResetPw(id) {
+  const p = P.get(id), code = newTempPassword();
+  openSheet('reset-pw', 'Ny midlertidig kode', `<p class="lead">Til ${esc(p.name)}, hvis de har glemt deres kode. Den gamle kode holder op med at virke. Når de logger ind, bliver de bedt om at vælge deres egen.</p>
+    <form data-form="reset-pw" data-id="${esc(id)}" novalidate><label class="field"><span>Ny kode</span><input class="inp" name="pw" value="${esc(code)}" readonly></label>
+    <p class="err" hidden></p><button class="btn primary block" type="submit">Brug denne kode</button></form>`);
+}
+function sheetType(id) {
+  const t = id ? S.fine_types.find(x => String(x.id) === String(id)) : null;
+  openSheet('type', t ? 'Ret bøde' : 'Tilføj bøde', `<form data-form="type" data-id="${esc(t ? t.id : '')}" novalidate>
+    <label class="field"><span>Navn</span><input class="inp" name="title" value="${esc(t ? t.title : '')}" maxlength="80" required></label>
+    <label class="field"><span>Beløb i kr.</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${esc(t ? t.amount : '')}" required><small>Ved "pr. minut" og "pr. ting" er det beløbet for én.</small></label>
+    <label class="field"><span>Forklaring (valgfri)</span><textarea class="inp" name="description" maxlength="300">${esc(t ? t.description : '')}</textarea></label>
+    <label class="field"><span>Placering i listen</span><input class="inp" name="sort" inputmode="numeric" value="${esc(t ? t.sort : 100)}"><small>Lavere tal står øverst. Ellers sorteres efter navn.</small></label>
+    <p class="err" hidden></p><button class="btn primary block" type="submit">Gem</button></form>
+    ${t ? `<div class="btn-row">${t.active ? `<button class="btn ghost" data-act="type-active" data-id="${esc(t.id)}" data-v="0">Arkivér</button>` : `<button class="btn ghost" data-act="type-active" data-id="${esc(t.id)}" data-v="1">Genaktivér</button>`}
+      ${t.used ? '' : `<button class="btn danger" data-act="type-delete" data-id="${esc(t.id)}">Slet</button>`}</div>
+      <p class="small muted" style="margin-top:8px">${t.used ? 'Bøden er givet før, så den kan kun arkiveres, ikke slettes.' : 'Arkiverede bøder kan ikke vælges, men kan genaktiveres.'}</p>` : ''}`);
+}
+function sheetArea(id) {
+  const a = id ? (S.areas || []).find(x => String(x.id) === String(id)) : null;
+  openSheet('area', a ? 'Ret område' : 'Tilføj område', `<form data-form="area" data-id="${esc(a ? a.id : '')}" novalidate>
+    <label class="field"><span>Navn</span><input class="inp" name="name" value="${esc(a ? a.name : '')}" maxlength="40" required></label>
+    <label class="field"><span>Placering</span><input class="inp" name="sort" inputmode="numeric" value="${esc(a ? a.sort : 100)}"></label>
+    <p class="err" hidden></p><button class="btn primary block" type="submit">Gem</button></form>
+    ${a ? `<div class="btn-row"><button class="btn ghost" data-act="area-active" data-id="${esc(a.id)}" data-v="${a.active ? 0 : 1}">${a.active ? 'Arkivér' : 'Genaktivér'}</button>${a.used ? '' : `<button class="btn danger" data-act="area-delete" data-id="${esc(a.id)}">Slet</button>`}</div>` : ''}`);
+}
+function sheetProfile() {
+  const p = mePerson();
+  openSheet('profile', 'Min profil', `<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>
+    <section class="sec"><div class="sec-h"><h2>Skift navn</h2></div><form data-form="my-name" novalidate><label class="field"><input class="inp" name="name" value="${esc(me().name)}" maxlength="40" aria-label="Navn"></label><p class="err" hidden></p><button class="btn ghost block" type="submit">Gem navn</button></form></section>
+    <section class="sec"><div class="sec-h"><h2>Skift kode</h2></div><form data-form="my-pw" novalidate>
+      <label class="field"><span>Ny kode</span><input class="inp" name="pw" type="password" autocomplete="new-password" minlength="8"></label>
+      <label class="field"><span>Gentag koden</span><input class="inp" name="pw2" type="password" autocomplete="new-password" minlength="8"></label>
+      <p class="err" hidden></p><button class="btn ghost block" type="submit">Gem ny kode</button></form></section>
+    <section class="sec"><button class="btn danger block" data-act="logout">Log ud</button></section>
+    <p class="foot-note">Bødekassen ${VERSION}</p>`);
+}
+function sheetChangePassword(forced) {
+  openSheet('pw', 'Vælg din egen kode', `<p class="lead">${forced ? 'Du er logget ind med en midlertidig kode. Vælg din egen, så kun du kender den.' : ''}</p>
+    <form data-form="my-pw" novalidate><label class="field"><span>Ny kode</span><input class="inp" name="pw" type="password" autocomplete="new-password" minlength="8"><small>Mindst 8 tegn.</small></label>
+    <label class="field"><span>Gentag koden</span><input class="inp" name="pw2" type="password" autocomplete="new-password" minlength="8"></label>
+    <p class="err" hidden></p><button class="btn primary block" type="submit">Gem kode</button></form>`);
+}
+function sheetConfirm(title, text, act, id, v, label) {
+  openSheet('confirm', title, `<p class="lead">${esc(text)}</p><p class="err" hidden></p><div class="btn-row"><button class="btn danger" data-act="${act}" data-id="${esc(id)}" data-v="${esc(v)}" data-confirmed="1">${esc(label)}</button><button class="btn ghost" data-act="close-sheet">Annullér</button></div>`);
+}
+
+/* ---------- Beskeder og kopiering ---------- */
+function toast(msg, kind) {
+  toastEl.textContent = msg;
+  toastEl.className = 'toast show' + (kind ? ' ' + kind : '');
+  clearTimeout(toastEl._t);
+  toastEl._t = setTimeout(() => { toastEl.className = 'toast'; }, kind === 'err' ? 6000 : 3200);
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Kopieret'); }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('Kopieret'); } catch { toast('Kunne ikke kopiere. Markér teksten og kopiér selv.', 'err'); }
+    ta.remove();
+  }
+}
+
+/* ---------- Handlinger ---------- */
+async function busy(btn, fn) {
+  if (btn && btn.disabled) return;
+  const old = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = 'Vent …'; }
+  try { await fn(); }
+  catch (e) {
+    if (e && e.auth) return load();
+    const msg = (e && e.message) || 'Noget gik galt.';
+    if (!sheetEl.hidden) sheetErr(msg); else toast(msg, 'err');
+  } finally { if (btn && document.contains(btn)) { btn.disabled = false; btn.innerHTML = old; } }
+}
+async function after(msg) { closeSheet(true); toast(msg); await load(); }
+const findFine = (id) => S.fines.find(f => String(f.id) === String(id));
+const findPay = (id) => S.payments.find(x => String(x.id) === String(id));
+const intOf = (v) => { const n = parseInt(String(v || '').replace(/\D/g, ''), 10); return Number.isFinite(n) ? n : NaN; };
+
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act, id = el.dataset.id;
+  if (el.tagName === 'A' && !['filter-link'].includes(act)) ev.preventDefault();
+  switch (act) {
+    case 'close-sheet': return closeSheet();
+    case 'retry': S = null; render(); return load();
+    case 'logout': return busy(el, async () => { await sb.auth.signOut().catch(() => {}); session = null; S = null; ui.give = null; closeSheet(true); render(); });
+    case 'auth-mode': ui.auth = el.dataset.mode; ui.authMsg = ''; return renderAuth();
+    case 'profile': return sheetProfile();
+    case 'tip-close': store.set('tip-install', 'luk'); return render();
+    case 'pay': return sheetPay();
+    case 'filter': ui.filter = el.dataset.f; ui.limit = 40; return render();
+    case 'filter-link': ui.filter = el.dataset.f; ui.limit = 40; return;
+    case 'more': ui.limit += 40; return render();
+    case 'saldo-area': ui.saldoArea = el.dataset.a; return render();
+    case 'person': return sheetPerson(id);
+    case 'copy': return copy(el.dataset.text || '');
+    case 'give-to': ui.give.to = id; ui.give.approve = true; render(); return scrollToStep(2);
+    case 'give-type': ui.give.type = Number(id); ui.give.qty = 1; ui.give.custom = false; ui.give.amount = ''; render(); return scrollToStep(3);
+    case 'give-clear': ui.give[el.dataset.k] = null; return render();
+    case 'give-again': ui.giveDone = null; return render();
+    case 'give-custom': ui.give.custom = el.dataset.on === '1'; if (ui.give.custom && !ui.give.amount) ui.give.amount = String(draftAmountFor(1)); return render();
+    case 'qty': { const q = Math.min(999, Math.max(1, (parseInt(ui.give.qty, 10) || 1) + Number(el.dataset.d))); ui.give.qty = q; const i = $('input[name=qty]'); if (i) i.value = q; return updateTotal(); }
+    case 'withdraw-fine': return sheetConfirm('Træk forslaget tilbage?', 'Forslaget forsvinder fra bøderådets liste.', 'do-withdraw-fine', id, '', 'Træk tilbage');
+    case 'do-withdraw-fine': return busy(el, async () => { await api('withdraw_fine', { p_id: Number(id) }); await after('Forslaget er trukket tilbage'); });
+    case 'withdraw-pay': return busy(el, async () => { await api('withdraw_payment', { p_id: Number(id) }); await after('Betalingen er trukket tilbage'); });
+    case 'decide': { const f = findFine(id); if (f) sheetDecide(f, el.dataset.ok === '1'); return; }
+    case 'annul': { const f = findFine(id); if (f) sheetAnnul(f); return; }
+    case 'handle-pay': { const x = findPay(id); if (x) sheetHandlePay(x); return; }
+    case 'register-pay': return sheetRegisterPay(id);
+    case 'cancel-pay': { const x = findPay(id); if (x) sheetCancelPay(x); return; }
+    case 'seg': { const box = el.parentElement; $$('button', box).forEach(b => b.classList.toggle('on', b === el)); const h = $(`input[name=${el.dataset.name}]`, box.parentElement); if (h) h.value = el.dataset.v; return; }
+    case 'reset-pw': return sheetResetPw(id);
+    case 'set-active': {
+      if (!el.dataset.confirmed && el.dataset.v === '0') return sheetConfirm('Deaktivér ' + nm(id) + '?', 'De kan ikke længere bruge appen, og man kan ikke give dem bøder. Deres bøder og saldo bliver stående.', 'set-active', id, '0', 'Deaktivér');
+      return busy(el, async () => { await api('admin_set_active', { p_user: id, p_active: el.dataset.v === '1' }); await after(el.dataset.v === '1' ? 'Genaktiveret' : 'Deaktiveret'); });
+    }
+    case 'edit-type': return sheetType(id);
+    case 'type-active': return busy(el, async () => {
+      const t = S.fine_types.find(x => String(x.id) === String(id));
+      await api('admin_save_fine_type', { p_id: t.id, p_title: t.title, p_description: t.description, p_amount: t.amount, p_active: el.dataset.v === '1', p_sort: t.sort });
+      await after(el.dataset.v === '1' ? 'Bøden er genaktiveret' : 'Bøden er arkiveret');
+    });
+    case 'type-delete': if (!el.dataset.confirmed) return sheetConfirm('Slet bøden?', 'Den forsvinder fra bødelisten.', 'type-delete', id, '', 'Slet');
+      return busy(el, async () => { await api('admin_delete_fine_type', { p_id: Number(id) }); await after('Bøden er slettet'); });
+    case 'remove-examples': return busy(el, async () => { const n = await api('admin_remove_examples'); await after(`${n} eksempler fjernet`); });
+    case 'edit-area': return sheetArea(id);
+    case 'area-active': return busy(el, async () => {
+      const a = S.areas.find(x => String(x.id) === String(id));
+      await api('admin_save_area', { p_id: a.id, p_name: a.name, p_active: el.dataset.v === '1', p_sort: a.sort });
+      await after('Området er gemt');
+    });
+    case 'area-delete': return busy(el, async () => { await api('admin_delete_area', { p_id: Number(id) }); await after('Området er slettet'); });
+    case 'new-invite': { const i = $('input[name=code]'); if (i) { i.value = newInviteCode(); i.focus(); } toast('Ny kode lavet. Husk at gemme.'); return; }
+  }
+});
+function draftAmountFor(q) { const t = S.fine_types.find(x => x.id === ui.give.type); return t ? t.amount * q : 0; }
+function updateTotal() { const t = $('#give-total'); if (t) t.textContent = kr(draftAmount()); }
+function scrollToStep(n) { const el = $$('.step')[n - 1]; if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+
+document.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (el.dataset.filter) {
+    const q = lc(el.value).trim(), box = $(el.dataset.filter);
+    if (box) $$('[data-s]', box).forEach(r => { r.hidden = !!q && !r.dataset.s.includes(q); });
+    return;
+  }
+  if (el.dataset.draft && ui.give) {
+    const k = el.dataset.draft;
+    ui.give[k] = el.type === 'checkbox' ? el.checked : el.value;
+    if (k === 'qty' || k === 'amount') updateTotal();
+    if (k === 'approve') { const b = $('form[data-form=give] button[type=submit]'); if (b) b.textContent = el.checked ? 'Giv bøden' : 'Send forslag til bøderådet'; }
+  }
+});
+document.addEventListener('change', (ev) => { if (ev.target.dataset.draft === 'approve') ev.target.dispatchEvent(new Event('input', { bubbles: true })); });
+document.addEventListener('focusout', (ev) => {
+  const el = ev.target;
+  if (el.dataset && el.dataset.actBlur === 'check-code') checkCode(el.value);
+  if (dirty && sheetEl.hidden) setTimeout(() => { if (dirty && !busyUI()) render(); }, 150);
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !sheetEl.hidden) closeSheet(); });
+
+document.addEventListener('submit', (ev) => {
+  const form = ev.target.closest('form[data-form]');
+  if (!form) return;
+  ev.preventDefault();
+  const kind = form.dataset.form, id = form.dataset.id;
+  const btn = ev.submitter || $('button[type=submit]', form);
+  const d = Object.fromEntries(new FormData(form));
+  const fail = (m) => { const e = $('.err', form); if (e) { e.textContent = m; e.hidden = false; } else toast(m, 'err'); };
+  switch (kind) {
+    case 'login': return busy(btn, () => doLogin(form));
+    case 'signup': return busy(btn, () => doSignup(form, btn));
+    case 'give': return busy(btn, async () => { try { await submitGive(); } catch (e) { const er = $('#give-err'); if (er && !e.auth) { er.textContent = e.message; er.hidden = false; } else throw e; } });
+    case 'report-pay': { const a = intOf(d.amount); if (!(a > 0)) return fail('Skriv beløbet.');
+      return busy(btn, async () => { await api('report_payment', { p_amount: a, p_note: '' }); await after('Tak! Kassereren bekræfter, når pengene er kommet'); }); }
+    case 'decide': { const ok = form.dataset.ok === '1', a = ok ? intOf(d.amount) : null;
+      if (ok && !(a > 0)) return fail('Skriv et beløb.');
+      return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' }); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
+    case 'annul': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
+      return busy(btn, async () => { await api('annul_fine', { p_id: Number(id), p_note: d.note }); await after('Bøden er annulleret'); });
+    case 'handle-pay': { const ok = !btn || btn.dataset.ok !== '0', a = intOf(d.amount);
+      if (ok && !(a > 0)) return fail('Skriv beløbet.');
+      return busy(btn, async () => { await api('handle_payment', { p_id: Number(id), p_confirm: ok, p_amount: ok ? a : null, p_note: d.note || '' }); await after(ok ? 'Betalingen er bekræftet' : 'Markeret som ikke modtaget'); }); }
+    case 'register-pay': { const a = intOf(d.amount);
+      if (!d.user) return fail('Vælg hvem der har betalt.');
+      if (!(a > 0)) return fail('Skriv beløbet.');
+      return busy(btn, async () => { await api('register_payment', { p_user: d.user, p_amount: a, p_method: d.method || 'kontant', p_note: d.note || '' }); await after('Betalingen er registreret'); }); }
+    case 'cancel-pay': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
+      return busy(btn, async () => { await api('cancel_payment', { p_id: Number(id), p_note: d.note }); await after('Betalingen er fortrudt'); });
+    case 'roles': return busy(btn, async () => {
+      const p = P.get(id);
+      const roles = { admin: !!d.admin, council: !!d.council, cashier: !!d.cashier };
+      if (roles.admin !== p.is_admin || roles.council !== p.is_council || roles.cashier !== p.is_cashier)
+        await api('admin_set_roles', { p_user: id, p_admin: roles.admin, p_council: roles.council, p_cashier: roles.cashier });
+      const area = d.area ? Number(d.area) : null;
+      if (String(area || '') !== String(p.area_id || '')) await api('admin_set_area', { p_user: id, p_area: area });
+      if (String(d.name || '').trim() && String(d.name).trim() !== p.name) await api('admin_rename', { p_user: id, p_name: d.name });
+      await after('Gemt');
+    });
+    case 'reset-pw': return busy(btn, async () => {
+      await api('admin_reset_password', { p_user: id, p_password: d.pw });
+      openSheet('pw-done', 'Koden er skiftet', `<p class="lead">Giv koden til ${esc(nm(id))}. Den vises kun her.</p><p class="code-show">${esc(d.pw)}</p>
+        <div class="btn-row"><button class="btn dark" data-act="copy" data-text="${esc(d.pw)}">Kopiér kode</button><button class="btn ghost" data-act="close-sheet">Færdig</button></div>`);
+      load({ quiet: true });
+    });
+    case 'type': { const a = intOf(d.amount);
+      if (String(d.title || '').trim().length < 2) return fail('Skriv et navn.');
+      if (!(a > 0)) return fail('Skriv et beløb.');
+      return busy(btn, async () => {
+        const t = id ? S.fine_types.find(x => String(x.id) === String(id)) : null;
+        await api('admin_save_fine_type', { p_id: id ? Number(id) : null, p_title: d.title, p_description: d.description || '', p_amount: a, p_active: t ? t.active : true, p_sort: intOf(d.sort) || 100 });
+        await after('Bødelisten er gemt');
+      }); }
+    case 'area': return busy(btn, async () => {
+      const a = id ? S.areas.find(x => String(x.id) === String(id)) : null;
+      await api('admin_save_area', { p_id: id ? Number(id) : null, p_name: d.name, p_active: a ? a.active : true, p_sort: intOf(d.sort) || 100 });
+      await after('Området er gemt');
+    });
+    case 'settings': return busy(btn, async () => {
+      try {
+        await api('admin_save_settings', { p_invite_code: d.code, p_box: d.box, p_link: d.link, p_pay_note: d.pay_note, p_allow_self_fine: !!d.self });
+      } catch (e) { const er = $('#settings-err'); if (er && !e.auth) { er.textContent = e.message; er.hidden = false; return; } throw e; }
+      const er = $('#settings-err'); if (er) er.hidden = true;
+      toast('Indstillingerne er gemt'); await load();
+    });
+    case 'my-name': return busy(btn, async () => { await api('update_my_name', { p_name: d.name }); await after('Navnet er gemt'); });
+    case 'my-pw': {
+      if (String(d.pw || '').length < 8) return fail('Koden skal være mindst 8 tegn.');
+      if (d.pw !== d.pw2) return fail('De to koder er ikke ens.');
+      return busy(btn, async () => {
+        const { error } = await sb.auth.updateUser({ password: d.pw });
+        if (error) throw new AppError(authErr(error));
+        await api('password_changed');
+        await after('Din nye kode er gemt');
+      });
+    }
+  }
+});
+
+/* ---------- Opdatering i baggrunden ---------- */
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && session && S && Date.now() - lastLoad > 15000) load({ quiet: true });
+});
+setInterval(() => { if (document.visibilityState === 'visible' && session && S && Date.now() - lastLoad > 60000) load({ quiet: true }); }, 15000);
+
+/* ---------- Start ---------- */
+async function boot() {
+  const params = new URLSearchParams(location.search);
+  if (params.get('kode')) {
+    ui.invite = params.get('kode').trim().slice(0, 40); ui.auth = 'signup';
+    params.delete('kode');
+    const q = params.toString();
+    history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+  }
+  if (!cfg.url || !cfg.key || !window.supabase) {
+    appEl.innerHTML = '<div class="auth"><div class="auth-hero"><h1>Bødekassen</h1><p>Appen er ikke sat op endnu. Der mangler forbindelse til databasen (config.js).</p></div></div>';
+    return;
+  }
+  sb = window.supabase.createClient(cfg.url, cfg.key, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'bodekasse-auth' }
+  });
+  readHash();
+  const { data } = await sb.auth.getSession();
+  session = data.session;
+  sb.auth.onAuthStateChange((event, s) => {
+    session = s;
+    if (event === 'SIGNED_OUT') { S = null; setTimeout(render, 0); }
+  });
+  if (session) { render(); await load(); }
+  else render();
+}
+boot();
+})();

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Genskaber testdatabasen "bktest" fra bunden.
+#   test/reset-db.sh          -> skema + eksempel-bøder (til regel-tests)
+#   test/reset-db.sh rigtig   -> skema + den rigtige bødeliste (til app-tests)
+set -e
+cd "$(dirname "$0")/.."
+chmod -R a+rX . 2>/dev/null || true
+run() { su postgres -c "psql -q -v ON_ERROR_STOP=1 -d bktest -f $1" 2>&1 | grep -v NOTICE || true; }
+su postgres -c "psql -q -c 'drop database if exists bktest' -c 'create database bktest'" 2>&1 | grep -v NOTICE || true
+run test/scaffold.sql
+run supabase/migrations/001_bodekasse.sql
+if [ "$1" = "rigtig" ]; then run supabase/migrations/002_boedeliste.sql; else run test/fixtures-examples.sql; fi
