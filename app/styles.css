@@ -195,6 +195,8 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .slip-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; font-size: 14px; color: var(--muted); margin-top: 6px; }
 .slip-note { margin-top: 8px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .slip .btn-row { margin-top: 12px; }
+.slip.tap { cursor: pointer; }
+.slip.tap:active { background-color: var(--soft); }
 .slip.st-rejected, .slip.st-withdrawn, .slip.st-annulled { opacity: .72; }
 .slip.st-rejected .slip-amt, .slip.st-withdrawn .slip-amt, .slip.st-annulled .slip-amt { text-decoration: line-through; }
 .stamp { display: inline-block; margin-left: auto; padding: 3px 10px 2px; border: 2.5px solid currentColor; border-radius: 8px; font: 900 13px/1.2 var(--font);

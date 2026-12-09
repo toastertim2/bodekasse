@@ -167,6 +167,20 @@ await tim.click('.sheet button[type=submit]');
 await tim.waitForSelector('.toast.show');
 step('Tim godkendte bøden til Mette');
 
+// 8a. Anders trykker på en bøde under Bøder og kan betale den derfra
+await anders.click('a.tab[href="#boeder"]'); await anders.reload(); await anders.waitForSelector('.slip');
+assert.match(await anders.textContent('.slip:has-text("Madspild") [data-act=pay-fine]'), /Betal 20 kr\./);
+assert.equal(await anders.locator('.slip:has-text("Mette K fik") [data-act=pay-fine]').count(), 0, 'andres bøder kan ikke betales herfra');
+await anders.click('.slip:has-text("Madspild") .slip-title');
+await anders.waitForSelector('.paybox');
+assert.equal(await anders.inputValue('.sheet input[name=amount]'), '20');
+const paySheet = await anders.textContent('.sheet');
+assert.match(paySheet, /Anders B – Madspild/);
+assert.match(paySheet, /Du skylder 70 kr\. i alt/);
+await shot(anders, 'betal-boede-ark');
+await anders.click('.sheet .x');
+step('Betal direkte fra en bøde');
+
 // 8. Anders betaler
 await anders.click('a.tab[href="#hjem"]'); await anders.reload(); await anders.waitForSelector('.balance');
 assert.match(await anders.textContent('.balance .big'), /70 kr\./);

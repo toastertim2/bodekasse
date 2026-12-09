@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -397,6 +397,13 @@ function payRow(x, own) {
 }
 
 /* ---------- Bødekort ---------- */
+/* Hvad man selv mangler at betale på en godkendt bøde (højst det, man ikke allerede har meldt betalt). */
+function fineToPay(f) {
+  if (f.recipient_id !== me().id || f.status !== 'approved') return 0;
+  const rest = f.amount - (f.paid_amount || 0), p = mePerson();
+  const open = Math.max(0, (p.balance || 0) - (p.reported || 0));
+  return Math.max(0, Math.min(rest, open));
+}
 function fineCard(f, opts = {}) {
   const st = fineState(f), calc = calcLine(f), self = f.recipient_id === f.proposer_id, auto = !f.proposer_id;
   const actions = [];
@@ -408,6 +415,8 @@ function fineCard(f, opts = {}) {
   }
   if (canAnnul(f)) actions.push(`<button class="linkbtn" data-act="annul" data-id="${esc(f.id)}">Annullér bøden</button>`);
   }
+  const payRest = opts.actions === false ? 0 : fineToPay(f);
+  if (payRest) actions.unshift(`<button class="btn primary sm" data-act="pay-fine" data-id="${esc(f.id)}">Betal ${kr(payRest)}</button>`);
   let decided = '';
   if (f.status === 'approved' && f.decided_by) decided = `Godkendt af ${esc(nm(f.decided_by))}${f.decided_by === f.proposer_id && sameMinute(f.decided_at, f.created_at) ? ' med det samme' : ` ${esc(fmtWhen(f.decided_at))}`}`;
   if (f.status === 'approved' && auto) decided = `Givet automatisk af ${APP_NAME}`;
@@ -419,7 +428,7 @@ function fineCard(f, opts = {}) {
   const given = `${from ? from + ' · ' : ''}${from ? 'givet' : 'Givet'} ${esc(fmtWhen(f.created_at))}`;
   const happened = f.happened_on && f.created_at && f.happened_on !== localISO(new Date(f.created_at)) ? ` · skete ${esc(fmtDate(f.happened_on))}` : '';
   const search = lc([nm(f.recipient_id), auto ? 'automatisk' : nm(f.proposer_id), f.title, f.reason].join(' '));
-  return `<article class="slip st-${st.key}" data-s="${esc(search)}">
+  return `<article class="slip st-${st.key}${payRest ? ' tap' : ''}" data-s="${esc(search)}"${payRest ? ` data-act="pay-fine" data-id="${esc(f.id)}"` : ''}>
     <div class="slip-top"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">${self ? 'gav sig selv' : 'fik'}</span></div><div class="slip-amt">${kr(f.amount)}</div></div>
     <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}
     ${f.reason ? `<p class="slip-reason">${esc(f.reason)}</p>` : ''}
@@ -766,14 +775,17 @@ function closeSheet(silent) {
 }
 const sheetErr = (msg) => { const el = $('.sheet .err', sheetEl); if (el) { el.textContent = msg; el.hidden = !msg; } else toast(msg, 'err'); };
 
-function sheetPay() {
+function sheetPay(f) {
   const p = mePerson(), s = S.settings;
-  const amount = Math.max(0, (p.balance || 0) - (p.reported || 0));
-  const msgText = `${s.pay_note || 'Bøde'} – ${me().name}`;
+  const open = Math.max(0, (p.balance || 0) - (p.reported || 0));
+  const amount = f ? fineToPay(f) : open;
+  const msgText = `${s.pay_note || 'Bøde'} – ${me().name}${f ? ` – ${f.title}` : ''}`;
+  const title = f ? `Betal ${f.title}` : 'Betal din bøde';
   if (!s.box && !s.link) {
-    return openSheet('pay', 'Betal din bøde', `<p class="lead">Kassereren har ikke lagt MobilePay Box ind endnu. Spørg kassereren, eller betal kontant til kassereren, som så registrerer det.</p>`);
+    return openSheet('pay', title, `<p class="lead">Kassereren har ikke lagt MobilePay Box ind endnu. Spørg kassereren, eller betal kontant til kassereren, som så registrerer det.</p>`);
   }
-  openSheet('pay', 'Betal din bøde', `
+  const more = f && open > amount ? `<div class="tip" style="margin:0 0 14px"><p class="small">Du skylder ${kr(open)} i alt. Pengene bliver sat på dine ældste bøder først.</p><button class="linkbtn" data-act="pay">Betal det hele (${kr(open)})</button></div>` : '';
+  openSheet('pay', title, `${more}
     <div class="paybox"><p>MobilePay Box</p>${s.box ? `<p class="boxnr">${esc(s.box)}</p>` : ''}
       <div class="btn-row" style="justify-content:center">${s.link && /^https:\/\//.test(s.link) ? `<a class="btn dark" href="${esc(s.link)}" target="_blank" rel="noopener">Åbn MobilePay</a>` : ''}${s.box ? `<button class="btn ghost" data-act="copy" data-text="${esc(s.box)}">Kopiér nummer</button>` : ''}</div></div>
     <ol class="steps"><li>${s.link ? 'Tryk "Åbn MobilePay", eller åbn' : 'Åbn'} MobilePay, vælg <b>Box</b> og søg efter <b>${esc(s.box || 'boxen')}</b>.</li>
@@ -942,6 +954,7 @@ document.addEventListener('click', (ev) => {
     case 'profile': return sheetProfile();
     case 'tip-close': store.set('tip-install', 'luk'); return render();
     case 'pay': return sheetPay();
+    case 'pay-fine': { const f = S.fines.find(x => String(x.id) === String(id)); return f && fineToPay(f) ? sheetPay(f) : sheetPay(); }
     case 'filter': ui.filter = el.dataset.f; ui.limit = 40; return render();
     case 'filter-link': ui.filter = el.dataset.f; ui.limit = 40; return;
     case 'more': ui.limit += 40; return render();
