@@ -509,6 +509,14 @@ await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('
 await tim.click('.me-btn'); await tim.waitForSelector('#push-sec');
 assert.match(await tim.textContent('#push-sec'), /Få besked på telefonen/);
 await shot(tim, 'push-profil');
+// Udseende: Lys/Mørk huskes efter genindlæsning, Som telefonen følger telefonen
+const bodyBg = (pg) => pg.evaluate(() => getComputedStyle(document.body).backgroundColor);
+await tim.click('[data-act=theme][data-v=dark]'); assert.equal(await bodyBg(tim), 'rgb(15, 31, 20)');
+await shot(tim, 'udseende-moerk');
+await tim.reload(); await tim.waitForSelector('.balance'); assert.equal(await bodyBg(tim), 'rgb(15, 31, 20)');
+await tim.click('.me-btn'); await tim.waitForSelector('#push-sec');
+await tim.click('[data-act=theme][data-v=light]'); assert.equal(await bodyBg(tim), 'rgb(243, 248, 236)');
+await tim.click('[data-act=theme][data-v=auto]');
 await tim.click('#push-sec [data-act=push-on]');
 await tim.waitForFunction(() => { const s = document.querySelector('#push-sec'); const t = document.querySelector('.toast.show'); return (t && /slået til/.test(t.textContent)) || (s && !s.querySelector('.err').hidden); }, null, { timeout: 15000 });
 const pushOkNow = (await db.query('select count(*)::int n from bk.push_subs where active')).rows[0].n;

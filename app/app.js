@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.16';
+const VERSION = '1.9.17';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -61,6 +61,18 @@ const store = {
   get(k) { try { return localStorage.getItem('bk.' + k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem('bk.' + k, v); } catch { /* ingen lagring */ } }
 };
+
+/* Udseende: Som telefonen (standard), Lys eller Mørk. Gemmes på telefonen. */
+const THEMES = [['auto', 'Som telefonen'], ['light', 'Lys'], ['dark', 'Mørk']];
+function applyTheme(t) {
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
+applyTheme(store.get('theme'));
+function themeSection() {
+  const cur = store.get('theme') || 'auto';
+  return `<section class="sec"><div class="sec-h"><h2>Udseende</h2></div><div class="chips" role="radiogroup" aria-label="Udseende">${THEMES.map(([k, l]) => `<button class="chip${cur === k ? ' on' : ''}" role="radio" aria-checked="${cur === k}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></section>`;
+}
 
 const ICON = {
   hjem: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.2 12 4l9 7.2V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -1459,6 +1471,7 @@ function sheetArea(id) {
 function sheetProfile() {
   const p = mePerson();
   openSheet('profile', 'Min profil', `${avatarSection()}<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>
+    ${themeSection()}
     ${pushSection()}
     <section class="sec"><div class="sec-h"><h2>Skift navn</h2></div><form data-form="my-name" novalidate><label class="field"><input class="inp" name="name" value="${esc(me().name)}" maxlength="40" aria-label="Navn"></label><p class="err" hidden></p><button class="btn ghost block" type="submit">Gem navn</button></form></section>
     <section class="sec"><div class="sec-h"><h2>Skift kode</h2></div><form data-form="my-pw" novalidate>
@@ -1561,6 +1574,11 @@ document.addEventListener('click', (ev) => {
     case 'filter-link': ui.filter = el.dataset.f; ui.limit = 40; return;
     case 'more': ui.limit += 40; return render();
     case 'saldo-area': ui.saldoArea = el.dataset.a; return render();
+    case 'theme': {
+      const t = el.dataset.v; store.set('theme', t); applyTheme(t);
+      el.parentElement.querySelectorAll('.chip').forEach(c => { const on = c === el; c.classList.toggle('on', on); c.setAttribute('aria-checked', on); });
+      return;
+    }
     case 'stat-period': ui.statPeriod = el.dataset.p; return render();
     case 'fines-reset': ui.fq = ''; ui.fwho = ''; ui.ftype = ''; ui.fperiod = 'alt'; ui.limit = 40; return render();
     case 'avatar-del': return busy(el, () => saveAvatar(null));

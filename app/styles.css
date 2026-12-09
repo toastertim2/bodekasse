@@ -38,8 +38,9 @@ LAYOUT  Én kolonne til telefonen, faneblade i bunden, ark der glider op nedefra
   --tabh: 66px; --bar-top: #70cc3a; --bar-bot: #48ae0d; --bar: linear-gradient(180deg, var(--bar-top), var(--bar-bot)); --bar-ink: #ffffff;
   --on-bar-shadow: 0 1px 2px rgba(20,60,0,.35);
 }
+/* Mørk: når telefonen er i mørk tilstand (medmindre man har valgt Lys), eller når man har valgt Mørk */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f1f14; --soft: #17301f; --card: #142719; --ink: #eaf5e3; --muted: #a3bfa9; --line: #24402c;
     --green: #7fd84a; --green-soft: #1d3a16;
     --red: #ff7058; --red-soft: #3d1a14;
@@ -50,6 +51,17 @@ LAYOUT  Én kolonne til telefonen, faneblade i bunden, ark der glider op nedefra
     --shadow: 0 1px 2px rgba(0,0,0,.35);
   }
 }
+:root[data-theme="dark"] { color-scheme: dark;
+    --bg: #0f1f14; --soft: #17301f; --card: #142719; --ink: #eaf5e3; --muted: #a3bfa9; --line: #24402c;
+    --green: #7fd84a; --green-soft: #1d3a16;
+    --red: #ff7058; --red-soft: #3d1a14;
+    --sun: #ffd34d; --sun-soft: #3a3114; --on-sun: #002f63;
+    --sky: #5bb8ec;
+    --amber: #ffc94d; --amber-soft: #3a2f10; --grey: #8fa093;
+    --orange: #ff9a4d; --orange-soft: #3d2410;
+    --shadow: 0 1px 2px rgba(0,0,0,.35);
+}
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; min-width: 0; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 500 16px/1.5 var(--font); overflow-x: clip; }
