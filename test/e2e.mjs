@@ -169,6 +169,8 @@ step('Tim godkendte bøden til Mette');
 
 // 8a. Anders trykker på en bøde under Bøder og kan betale den derfra
 await anders.click('a.tab[href="#boeder"]'); await anders.reload(); await anders.waitForSelector('.slip');
+assert.match(await anders.textContent('.payall'), /Du skylder 70 kr\.\s*fordelt på 2 bøder/);
+await shot(anders, 'boeder-betal-alle');
 assert.match(await anders.textContent('.slip:has-text("Madspild") [data-act=pay-fine]'), /Betal 20 kr\./);
 assert.equal(await anders.locator('.slip:has-text("Mette K fik") [data-act=pay-fine]').count(), 0, 'andres bøder kan ikke betales herfra');
 await anders.click('.slip:has-text("Madspild") .slip-title');
@@ -176,7 +178,14 @@ await anders.waitForSelector('.paybox');
 assert.equal(await anders.inputValue('.sheet input[name=amount]'), '20');
 const paySheet = await anders.textContent('.sheet');
 assert.match(paySheet, /Anders B – Madspild/);
-assert.match(paySheet, /Du skylder 70 kr\. i alt/);
+assert.match(paySheet, /Alt du skylder\s*70 kr\./);
+await anders.click('.sheet [data-act=pay-amt][data-v="70"]');
+assert.equal(await anders.inputValue('.sheet input[name=amount]'), '70', 'Alt du skylder vælger hele beløbet');
+assert.match(await anders.textContent('#pay-amt'), /70 kr\./);
+assert.equal(await anders.textContent('#pay-msg'), 'Bøde – Anders B', 'beskeden nævner ikke én bøde, når man betaler det hele');
+await shot(anders, 'betal-alt-valgt');
+await anders.click('.sheet [data-act=pay-amt][data-v="20"]');
+assert.equal(await anders.inputValue('.sheet input[name=amount]'), '20');
 await shot(anders, 'betal-boede-ark');
 await anders.click('.sheet .x');
 step('Betal direkte fra en bøde');

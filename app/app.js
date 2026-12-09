@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.2';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -397,6 +397,14 @@ function payRow(x, own) {
 }
 
 /* ---------- Bødekort ---------- */
+/* "Betal alle dine bøder" øverst under Bøder, når man skylder noget. */
+function payAllBar() {
+  const p = mePerson(), open = Math.max(0, (p.balance || 0) - (p.reported || 0));
+  if (!open) return '';
+  const n = S.fines.filter(f => fineToPay(f) > 0).length;
+  return `<div class="payall"><span class="grow"><b>Du skylder ${kr(open)}</b>${n ? `<span class="small">${n === 1 ? 'på 1 bøde' : `fordelt på ${n} bøder`}</span>` : ''}</span>
+    <button class="btn primary sm" data-act="pay">Betal alle</button></div>`;
+}
 /* Hvad man selv mangler at betale på en godkendt bøde (højst det, man ikke allerede har meldt betalt). */
 function fineToPay(f) {
   if (f.recipient_id !== me().id || f.status !== 'approved') return 0;
@@ -533,7 +541,7 @@ function filterFines(key) {
 function viewFines() {
   const list = filterFines(ui.filter);
   const counts = { afventer: filterFines('afventer').length };
-  return `<h1 class="page-title">Bøder</h1><p class="lead">Alle bøder, også dem der venter på bøderådet.</p>
+  return `<h1 class="page-title">Bøder</h1><p class="lead">Alle bøder, også dem der venter på bøderådet.</p>${payAllBar()}
     <div class="chips" role="tablist">${FILTERS.map(([k, l]) => `<button class="chip${ui.filter === k ? ' on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'afventer' && counts.afventer ? ` <span class="n">${counts.afventer}</span>` : ''}</button>`).join('')}</div>
     <input class="inp search" type="search" placeholder="Søg navn, bøde eller tekst" data-filter="#fine-list" aria-label="Søg i bøderne">
     ${list.length ? `<div class="list" id="fine-list">${list.slice(0, ui.limit).map(f => fineCard(f)).join('')}</div>
@@ -779,17 +787,21 @@ function sheetPay(f) {
   const p = mePerson(), s = S.settings;
   const open = Math.max(0, (p.balance || 0) - (p.reported || 0));
   const amount = f ? fineToPay(f) : open;
-  const msgText = `${s.pay_note || 'Bøde'} – ${me().name}${f ? ` – ${f.title}` : ''}`;
+  const msgAll = `${s.pay_note || 'Bøde'} – ${me().name}`;
+  const msgText = f ? `${msgAll} – ${f.title}` : msgAll;
   const title = f ? `Betal ${f.title}` : 'Betal din bøde';
   if (!s.box && !s.link) {
     return openSheet('pay', title, `<p class="lead">Kassereren har ikke lagt MobilePay Box ind endnu. Spørg kassereren, eller betal kontant til kassereren, som så registrerer det.</p>`);
   }
-  const more = f && open > amount ? `<div class="tip" style="margin:0 0 14px"><p class="small">Du skylder ${kr(open)} i alt. Pengene bliver sat på dine ældste bøder først.</p><button class="linkbtn" data-act="pay">Betal det hele (${kr(open)})</button></div>` : '';
+  const more = f && open > amount ? `<div class="pay-choice"><div class="seg" role="radiogroup" aria-label="Hvor meget vil du betale?">
+      <button type="button" class="on" role="radio" aria-checked="true" data-act="pay-amt" data-v="${amount}" data-msg="${esc(msgText)}">Denne bøde<br><b>${kr(amount)}</b></button>
+      <button type="button" role="radio" aria-checked="false" data-act="pay-amt" data-v="${open}" data-msg="${esc(msgAll)}">Alt du skylder<br><b>${kr(open)}</b></button></div>
+      <p class="small muted">Pengene bliver sat på dine ældste bøder først.</p></div>` : '';
   openSheet('pay', title, `${more}
     <div class="paybox"><p>MobilePay Box</p>${s.box ? `<p class="boxnr">${esc(s.box)}</p>` : ''}
       <div class="btn-row" style="justify-content:center">${s.link && /^https:\/\//.test(s.link) ? `<a class="btn dark" href="${esc(s.link)}" target="_blank" rel="noopener">Åbn MobilePay</a>` : ''}${s.box ? `<button class="btn ghost" data-act="copy" data-text="${esc(s.box)}">Kopiér nummer</button>` : ''}</div></div>
     <ol class="steps"><li>${s.link ? 'Tryk "Åbn MobilePay", eller åbn' : 'Åbn'} MobilePay, vælg <b>Box</b> og søg efter <b>${esc(s.box || 'boxen')}</b>.</li>
-      <li>Betal <b id="pay-amt">${kr(amount)}</b> og skriv <b>${esc(msgText)}</b> i beskeden.</li>
+      <li>Betal <b id="pay-amt">${kr(amount)}</b> og skriv <b id="pay-msg">${esc(msgText)}</b> i beskeden.</li>
       <li>Kom tilbage hertil og tryk "Jeg har betalt". Kassereren bekræfter, når pengene er kommet.</li></ol>
     <form data-form="report-pay" novalidate><label class="field"><span>Beløb du har betalt</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${amount || ''}"></label>
       <p class="err" hidden></p><button class="btn primary block" type="submit">Jeg har betalt</button></form>`);
@@ -954,6 +966,12 @@ document.addEventListener('click', (ev) => {
     case 'profile': return sheetProfile();
     case 'tip-close': store.set('tip-install', 'luk'); return render();
     case 'pay': return sheetPay();
+    case 'pay-amt': {
+      const v = Number(el.dataset.v), inp = $('.sheet input[name=amount]'), t = $('#pay-amt'), m = $('#pay-msg');
+      if (inp) inp.value = v; if (t) t.textContent = kr(v); if (m) m.textContent = el.dataset.msg;
+      el.parentElement.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-checked', b === el); });
+      return;
+    }
     case 'pay-fine': { const f = S.fines.find(x => String(x.id) === String(id)); return f && fineToPay(f) ? sheetPay(f) : sheetPay(); }
     case 'filter': ui.filter = el.dataset.f; ui.limit = 40; return render();
     case 'filter-link': ui.filter = el.dataset.f; ui.limit = 40; return;

@@ -196,6 +196,15 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .slip-note { margin-top: 8px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .slip .btn-row { margin-top: 12px; }
 .slip.tap { cursor: pointer; }
+.payall { display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 18px; border-radius: 18px; background: var(--sun-soft); border: 2px solid var(--sun); margin-bottom: 14px; }
+.payall .grow { flex: 1; display: grid; }
+.payall b { font-weight: 900; }
+.payall .small { color: var(--muted); }
+.pay-choice { margin-bottom: 14px; }
+.pay-choice .seg { margin-bottom: 6px; border-radius: 20px; }
+.pay-choice .seg button { min-height: 60px; line-height: 1.25; border-radius: 16px; font-weight: 800; }
+.pay-choice .seg button b { font-size: 18px; font-weight: 900; }
+.pay-choice .seg button.on { color: var(--ink); box-shadow: 0 0 0 2px var(--green), var(--shadow); }
 .slip.tap:active { background-color: var(--soft); }
 .slip.st-rejected, .slip.st-withdrawn, .slip.st-annulled { opacity: .72; }
 .slip.st-rejected .slip-amt, .slip.st-withdrawn .slip-amt, .slip.st-annulled .slip-amt { text-decoration: line-through; }
