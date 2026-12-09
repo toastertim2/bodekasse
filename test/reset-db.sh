@@ -19,3 +19,7 @@ run supabase/migrations/008_slettet.sql
 run supabase/migrations/008b_rettigheder.sql
 run supabase/migrations/009_indsigelse.sql
 run supabase/migrations/009b_rettigheder.sql
+run supabase/migrations/010_push.sql
+run supabase/migrations/010b_rettigheder.sql
+run supabase/migrations/011_aeldsteraad.sql
+run supabase/migrations/011b_rettigheder.sql

@@ -425,12 +425,20 @@ await anders2.waitForSelector('.slip .stamp.objection');
 assert.equal(await radio.locator('[data-act=pay-fine]').count(), 0, 'bøden skal ikke betales, mens indsigelsen venter');
 assert.equal(await radio.locator('[data-act=object]').count(), 0, 'kun én indsigelse');
 await radio.scrollIntoViewIfNeeded(); await shot(anders2, 'indsigelse-venter');
-await mette.goto(`${BASE}/#styring-raad`); await mette.reload(); await mette.waitForSelector('.slip .obj');
+await db.query(`update bk.profiles set is_elder = true where name = 'Mette K'`);
+await mette.goto(`${BASE}/#styring-indsigelser`); await mette.reload(); await mette.waitForSelector('.slip .obj');
 assert.equal(await mette.locator('.slip:has(.obj) [data-act=judge]').count(), 0, 'den, der gav bøden, kan ikke afgøre indsigelsen');
 assert.match(await mette.textContent('.slip:has(.obj)'), /Du gav bøden/);
 await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.balance');
-assert.match(await tim.textContent('#app'), /1\s*indsigelse venter på bøderådet/);
-await tim.goto(`${BASE}/#styring-raad`); await tim.waitForSelector('.slip .obj');
+assert.match(await tim.textContent('#app'), /1\s*indsigelse venter på ældsterådet/);
+await kasper.goto(`${BASE}/#styring-indsigelser`); await kasper.reload(); await kasper.waitForSelector('.page-title');
+assert.equal(await kasper.locator('.subnav a[href="#styring-indsigelser"]').count(), 0, 'kun ældsterådet og bøderådet ser Indsigelser');
+await db.query(`update bk.profiles set is_elder = false where name = 'Mette K'`);
+await mette.goto(`${BASE}/#styring-indsigelser`); await mette.reload(); await mette.waitForSelector('.slip .obj');
+assert.equal(await mette.locator('[data-act=judge]').count(), 0, 'bøderådet kan se, men ikke afgøre');
+assert.match(await mette.textContent('.lead'), /ældsterådet, der afgør/);
+await shot(mette, 'indsigelser-boederaad');
+await tim.click('.todo[href="#styring-indsigelser"]'); await tim.waitForSelector('.slip .obj');
 await shot(tim, 'indsigelse-raadet');
 await tim.click('.slip:has(.obj) [data-act=judge][data-ok="0"]');
 await tim.fill('.sheet textarea[name=note]', 'Radioen var skrevet ud til dig');
@@ -485,7 +493,40 @@ await mette.click('[data-act=edit-type]:not([data-id])');
 await mette.fill('.sheet input[name=title]', 'Glemt vandflaske'); await mette.fill('.sheet input[name=amount]', '15');
 await mette.click('.sheet button[type=submit]'); await mette.waitForSelector('.toast.show');
 assert.equal((await db.query(`select amount from bk.fine_types where title = 'Glemt vandflaske'`)).rows[0].amount, 15);
-step('Påmindelse dagen før, og bøderådet ser Fjernede bøder og kan tilføje bøder');
+await tim.goto(`${BASE}/#styring-brugere`); await tim.reload(); await tim.waitForSelector('#user-list');
+await tim.click('#user-list .row:has-text("Kasper")');
+await tim.check('.sheet input[name=elder]');
+await tim.click('.sheet form[data-form=roles] button[type=submit]'); await tim.waitForSelector('.toast.show');
+assert.equal((await db.query(`select is_elder from bk.profiles where name = 'Kasper'`)).rows[0].is_elder, true);
+await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');
+assert.match(await tim.textContent('#saldo-list .row:has-text("Kasper")'), /Kasserer.*Ældsteråd/s);
+step('Påmindelse dagen før, bøderådet ser Fjernede bøder og kan tilføje bøder, og Ældsteråd kan vælges');
+
+// 18. Push: indstillingen ses under Min profil, og et link fra en notifikation åbner bøden
+await db.query(`update bk.push_config set vapid_public = 'BPecGLgfxSFPsn5pmQ3ZpvB4eCImAeIutZOanQ9d04B0S47Ec8Jr_SELliQ5cfaKoi8cmqUNVjLoQDmlkoU7Tq4'`);
+await tim.context().grantPermissions(['notifications'], { origin: BASE });
+await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.balance');
+await tim.click('.me-btn'); await tim.waitForSelector('#push-sec');
+assert.match(await tim.textContent('#push-sec'), /Få besked på telefonen/);
+await shot(tim, 'push-profil');
+await tim.click('#push-sec [data-act=push-on]');
+await tim.waitForFunction(() => { const s = document.querySelector('#push-sec'); const t = document.querySelector('.toast.show'); return (t && /slået til/.test(t.textContent)) || (s && !s.querySelector('.err').hidden); }, null, { timeout: 15000 });
+const pushOkNow = (await db.query('select count(*)::int n from bk.push_subs where active')).rows[0].n;
+if (pushOkNow) {
+  await tim.waitForSelector('#push-sec [data-act=push-test]');
+  await tim.click('#push-sec [data-act=push-test]'); await tim.waitForSelector('.toast.show');
+  assert.equal((await db.query(`select count(*)::int n from bk.push_queue where tag = 'test'`)).rows[0].n, 1);
+} else {
+  assert.match(await tim.textContent('#push-sec .err'), /\S/, 'en forståelig fejl vises');
+}
+await shot(tim, 'push-efter');
+await tim.click('.sheet .x');
+const linkFine = (await db.query(`select id from bk.fines where reason = 'Radioen lå i bilen'`)).rows[0].id;
+await tim.goto(`${BASE}/#boede-${linkFine}`); await tim.reload();
+await tim.waitForSelector('.sheet .slip');
+assert.match(await tim.textContent('.sheet'), /Radioen lå i bilen/);
+assert.equal(await tim.evaluate(() => location.hash), '#boeder');
+step(`Push: indstilling i profilen (${pushOkNow ? 'telefonen blev tilmeldt' : 'testbrowseren har ingen push-tjeneste'}), og links åbner bøden`);
 
 console.log('Konsolfejl:', errors.length ? errors : 'ingen');
 await browser.close();

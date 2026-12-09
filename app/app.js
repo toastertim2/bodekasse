@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -105,6 +105,7 @@ async function load(opts = {}) {
     if (!ui.give) ui.give = newDraft();
     if (opts.quiet && busyUI()) dirty = true; else render();
     if (S.me.must_change_password && !ui.pwAsked) { ui.pwAsked = true; sheetChangePassword(true); }
+    pushCheck();
   } catch (e) {
     if (e.auth) {
       if (/deaktiveret/i.test(e.message)) renderMessage('Din bruger er deaktiveret', e.message, true);
@@ -126,7 +127,7 @@ const canAnnul = (f) => me().can_council && f.status === 'approved' && f.recipie
 const toDecide = () => S.fines.filter(canDecide);
 const toConfirm = () => me().can_cash ? S.payments.filter(x => x.status === 'reported') : [];
 const activePeople = () => S.people.filter(p => p.active);
-const hasRoles = () => me().can_council || me().can_cash || me().is_admin;
+const hasRoles = () => me().can_council || me().can_cash || me().can_elder || me().is_admin;
 function fineState(f) {
   if (f.status === 'pending') return { key: 'pending', stamp: 'Afventer', text: '' };
   if (f.status === 'approved') {
@@ -153,7 +154,7 @@ const removedNew = () => {
 const objOf = (f) => O.get(String(f.id));
 const objPending = (f) => { const o = objOf(f); return o && o.status === 'pending' && f.status === 'approved' ? o : null; };
 const canObject = (f) => f.recipient_id === me().id && f.status === 'approved' && !objOf(f);
-const canJudge = (f) => me().can_council && !!objPending(f) && f.recipient_id !== me().id && f.proposer_id !== me().id;
+const canJudge = (f) => me().can_elder && !!objPending(f) && f.recipient_id !== me().id && f.proposer_id !== me().id;
 const toJudge = () => S.fines.filter(canJudge);
 const DOUBLE_MAX = 20000;
 /* Det, man selv mangler at betale, minus det man har meldt betalt og bøder med en indsigelse, der venter. */
@@ -178,6 +179,7 @@ const TABS = ['hjem', 'giv', 'boeder', 'saldo', 'styring'];
 function readHash() {
   const h = decodeURIComponent(location.hash.replace(/^#/, ''));
   const [tab, sub] = h.split('-');
+  if (tab === 'boede' && sub) { ui.tab = 'boeder'; ui.sub = ''; ui.openFine = sub; return; }
   ui.tab = TABS.includes(tab) ? tab : 'hjem';
   ui.sub = sub || '';
 }
@@ -197,6 +199,11 @@ function render() {
   const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewSaldo, styring: viewAdmin };
   appEl.innerHTML = header() + `<main class="main" id="main">${views[ui.tab]()}</main>` + tabbar();
   fixRows();
+  if (ui.openFine) {   // åbnet fra en notifikation: vis bøden
+    const id = ui.openFine; ui.openFine = null;
+    history.replaceState(null, '', '#boeder');
+    setTimeout(() => { const f = findFine(id); if (f) sheetFine(f); }, 0);
+  }
 }
 /* Rækker med knapper (filtre og Styring-menuen): på telefonen swiper man sidelæns.
    Rækken husker, hvor langt man har swipet, den valgte knap holdes synlig,
@@ -364,7 +371,7 @@ function viewHome() {
   const nd = toDecide().length, nc = toConfirm().length;
   if (nd) todos.push(`<a class="todo" href="#styring-raad"><span class="n">${nd}</span><span class="grow">${nd === 1 ? 'forslag venter' : 'forslag venter'} på bøderådet</span><span class="arrow">›</span></a>`);
   const nj = toJudge().length;
-  if (nj) todos.push(`<a class="todo" href="#styring-raad"><span class="n">${nj}</span><span class="grow">${nj === 1 ? 'indsigelse venter' : 'indsigelser venter'} på bøderådet</span><span class="arrow">›</span></a>`);
+  if (nj) todos.push(`<a class="todo" href="#styring-indsigelser"><span class="n">${nj}</span><span class="grow">${nj === 1 ? 'indsigelse venter' : 'indsigelser venter'} på ældsterådet</span><span class="arrow">›</span></a>`);
   const nr = removedNew().length;
   if (nr) todos.push(`<a class="todo alert" href="#styring-fjernet"><span class="n">${nr}</span><span class="grow">${nr === 1 ? 'bøde er' : 'bøder er'} slettet af en anden end den, der gav ${nr === 1 ? 'den' : 'dem'}</span><span class="arrow">›</span></a>`);
   if (nc) todos.push(`<a class="todo" href="#styring-kasse"><span class="n">${nc}</span><span class="grow">${nc === 1 ? 'betaling skal' : 'betalinger skal'} bekræftes</span><span class="arrow">›</span></a>`);
@@ -375,9 +382,10 @@ function viewHome() {
     if (council < 2) tips.push(`<div class="tip warn"><h3>Vælg bøderådet</h3><p>Ingen kan godkende bøder til sig selv, så vælg mindst 2 personer til bøderådet.</p><a class="linkbtn" href="#styring-brugere">Gå til Invitér og roller ›</a></div>`);
     if (!activePeople().some(x => x.is_cashier)) tips.push(`<div class="tip warn"><h3>Vælg en kasserer</h3><p>Kassereren bekræfter, at pengene er kommet ind i MobilePay Box.</p><a class="linkbtn" href="#styring-brugere">Gå til Invitér og roller ›</a></div>`);
   }
-  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const standalone = isStandalone();
+  const pt = pushTip(); if (pt) tips.push(pt);
   if (!standalone && store.get('tip-install') !== 'luk') {
-    tips.push(`<div class="tip"><h3>Læg ${APP_NAME} på hjemmeskærmen</h3><p class="small">iPhone: tryk på Del-knappen i Safari og vælg "Føj til hjemmeskærm". Android: tryk på ⋮ i Chrome og vælg "Føj til startskærm".</p><button class="linkbtn" data-act="tip-close">Luk</button></div>`);
+    tips.push(`<div class="tip"><h3>Læg ${APP_NAME} på hjemmeskærmen</h3><p class="small">iPhone: tryk på Del-knappen i Safari og vælg "Føj til hjemmeskærm". Android: tryk på ⋮ i Chrome og vælg "Føj til startskærm".${isIOS() ? ' Så kan du også få notifikationer.' : ''}</p><button class="linkbtn" data-act="tip-close">Luk</button></div>`);
   }
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
@@ -463,9 +471,9 @@ function objBlock(f) {
   if (!o) return '';
   const who = esc(nm(o.user_id));
   if (o.status === 'pending' && f.status === 'approved') {
-    const giver = me().can_council && f.proposer_id === me().id && f.recipient_id !== me().id;
+    const giver = me().can_elder && f.proposer_id === me().id && f.recipient_id !== me().id;
     return `<div class="obj"><p><b>Indsigelse</b> fra ${who} · ${esc(fmtWhen(o.created_at))}</p><p class="obj-r">${esc(o.reason)}</p>
-      <p class="small">Venter på bøderådet. Får ${o.user_id === me().id ? 'du' : who} ikke medhold, bliver bøden ${kr(Math.min(f.amount * 2, DOUBLE_MAX))}${giver ? ' Du gav bøden, så en anden fra bøderådet skal afgøre den.' : ''}</p></div>`;
+      <p class="small">Venter på ældsterådet. Får ${o.user_id === me().id ? 'du' : who} ikke medhold, bliver bøden ${kr(Math.min(f.amount * 2, DOUBLE_MAX))}${giver ? ' Du gav bøden, så en anden fra ældsterådet skal afgøre den.' : ''}</p></div>`;
   }
   if (o.status === 'rejected') return `<div class="obj lost"><p><b>Indsigelse afvist</b> af ${esc(nm(o.decided_by))} ${esc(fmtWhen(o.decided_at))}</p><p class="obj-r">${who}: ${esc(o.reason)}</p>
     <p class="small">Svar: ${esc(o.decision_note)}<br>Bøden blev fordoblet fra ${kr(o.old_amount)} til ${kr(f.amount)}</p></div>`;
@@ -647,7 +655,8 @@ function viewSaldo() {
 /* ---------- Styring ---------- */
 function adminSubs() {
   const subs = [];
-  if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length + toJudge().length]);
+  if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length]);
+  if (me().can_elder || me().can_council) subs.push(['indsigelser', 'Indsigelser', toJudge().length]);
   if (me().can_cash) subs.push(['kasse', 'Kasse', toConfirm().length]);
   if (me().is_admin) subs.push(['brugere', 'Invitér og roller']);
   if (me().can_council) subs.push(['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder', removedNew().length]);
@@ -657,7 +666,7 @@ function adminSubs() {
 function viewAdmin() {
   const subs = adminSubs();
   if (!subs.some(([k]) => k === ui.sub)) ui.sub = subs[0][0];
-  const body = { raad: viewCouncil, kasse: viewCash, brugere: viewUsers, liste: viewTypes, fjernet: viewRemoved, regneark: viewExport, indstillinger: viewSettings, log: viewLog }[ui.sub]();
+  const body = { raad: viewCouncil, indsigelser: viewObjections, kasse: viewCash, brugere: viewUsers, liste: viewTypes, fjernet: viewRemoved, regneark: viewExport, indstillinger: viewSettings, log: viewLog }[ui.sub]();
   if (subs.length === 1) return body;
   return `<nav class="subnav" aria-label="Styring">${subs.map(([k, l, n]) => `<a class="chip${ui.sub === k ? ' on' : ''}" href="#styring-${k}">${l}${n ? ` <span class="n">${n}</span>` : ''}</a>`).join('')}</nav>${body}`;
 }
@@ -665,11 +674,20 @@ function viewCouncil() {
   const pending = S.fines.filter(f => f.status === 'pending').slice().reverse();
   const recent = S.fines.filter(f => f.status !== 'pending' && f.decided_at && f.status !== 'withdrawn')
     .sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).slice(0, 10);
-  const objs = S.fines.filter(objPending).sort((a, b) => String(objOf(a).created_at).localeCompare(String(objOf(b).created_at)));
   return `<h1 class="page-title">Bøderådet</h1><p class="lead">Én godkendelse er nok, og du kan rette beløbet, når du godkender. Du må også godkende bøder til dig selv, men ikke afvise dem eller sætte beløbet ned. Når du afviser, skriver du kort hvorfor.</p>
-    ${objs.length ? `<section class="sec"><div class="sec-h"><h2>Indsigelser (${objs.length})</h2></div><p class="small muted" style="margin:-4px 0 10px">Giver du medhold, bliver bøden slettet. Afviser du indsigelsen, bliver bøden dobbelt så dyr. Den, der gav bøden, kan ikke afgøre indsigelsen.</p><div class="list">${objs.map(f => fineCard(f)).join('')}</div></section>` : ''}
     <section class="sec"><div class="sec-h"><h2>Venter (${pending.length})</h2></div>${pending.length ? `<div class="list">${pending.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen forslag venter. Godt arbejde.</p>'}</section>
     ${recent.length ? `<section class="sec"><div class="sec-h"><h2>Senest behandlet</h2></div><div class="list">${recent.map(f => fineCard(f)).join('')}</div></section>` : ''}`;
+}
+/* Ældsterådet afgør indsigelser. */
+function viewObjections() {
+  const objs = S.fines.filter(objPending).sort((a, b) => String(objOf(a).created_at).localeCompare(String(objOf(b).created_at)));
+  const done = S.fines.filter(f => { const o = objOf(f); return o && (o.status === 'accepted' || o.status === 'rejected'); })
+    .sort((a, b) => String(objOf(b).decided_at).localeCompare(String(objOf(a).decided_at))).slice(0, 10);
+  const lead = me().can_elder ? 'Ældsterådet afgør indsigelser. Giver du medhold, bliver bøden slettet. Afviser du indsigelsen, bliver bøden dobbelt så dyr. Den, der gav bøden, kan ikke afgøre indsigelsen.'
+    : 'Her kan bøderådet følge med i indsigelserne. Det er ældsterådet, der afgør dem: medhold sletter bøden, afvisning gør den dobbelt så dyr.';
+  return `<h1 class="page-title">Indsigelser</h1><p class="lead">${lead}</p>
+    <section class="sec"><div class="sec-h"><h2>Venter (${objs.length})</h2></div>${objs.length ? `<div class="list">${objs.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen indsigelser venter.</p>'}</section>
+    ${done.length ? `<section class="sec"><div class="sec-h"><h2>Senest afgjort</h2></div><div class="list">${done.map(f => fineCard(f)).join('')}</div></section>` : ''}`;
 }
 function viewCash() {
   const waiting = S.payments.filter(x => x.status === 'reported');
@@ -701,7 +719,7 @@ function viewUsers() {
       <span>${roleTags(p)}${p.area_id ? `<span class="tag">${esc(areaName(p.area_id))}</span>` : '<span class="tag amber">Intet område</span>'}${p.active ? '' : '<span class="tag red">Deaktiveret</span>'}</span></span></button>`).join('')}</div></section>`;
 }
 function roleTags(p) {
-  return (p.is_admin ? '<span class="tag red">Admin</span>' : '') + (p.is_council ? '<span class="tag teal">Bøderåd</span>' : '') + (p.is_cashier ? '<span class="tag amber">Kasserer</span>' : '');
+  return (p.is_admin ? '<span class="tag red">Admin</span>' : '') + (p.is_council ? '<span class="tag teal">Bøderåd</span>' : '') + (p.is_cashier ? '<span class="tag amber">Kasserer</span>' : '') + (p.is_elder ? '<span class="tag sky">Ældsteråd</span>' : '');
 }
 function inviteLink() { return `${location.origin}${location.pathname}?kode=${encodeURIComponent(S.settings.invite_code || '')}`; }
 function viewTypes() {
@@ -850,6 +868,74 @@ function viewLog() {
     ${ev.length ? `<div class="rows">${ev.map(e => `<div class="row" style="cursor:default"><span class="grow"><span class="t" style="font-weight:500">${esc(e.text)}</span><span class="s">${esc(fmtWhen(e.at))}</span></span></div>`).join('')}</div>` : '<p class="empty">Intet endnu.</p>'}`;
 }
 
+/* ---------- Push-notifikationer ---------- */
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushState = { key: null, devices: 0, sub: null, checked: false };
+const b64ToBytes = (v) => { const p = '='.repeat((4 - v.length % 4) % 4); const b = atob((v + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function saveSub(sub) {
+  const j = sub.toJSON();
+  await api('save_push_sub', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+}
+/* Efter login: hent nøglen, og gem telefonens adresse igen, hvis den allerede har sagt ja. */
+async function pushCheck() {
+  if (!pushOK() || pushState.checked) return;
+  pushState.checked = true;
+  try {
+    const info = await api('push_info');
+    pushState.key = info.key; pushState.devices = info.devices;
+    const reg = await navigator.serviceWorker.getRegistration();
+    pushState.sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (pushState.sub && Notification.permission === 'granted') await saveSub(pushState.sub);
+    if (!busyUI()) render(); else dirty = true;
+  } catch (_) { /* notifikationer er en ekstra ting; fejl her må ikke stoppe appen */ }
+}
+async function pushEnable() {
+  if (!pushOK()) throw new AppError(isIOS() && !isStandalone() ? 'På iPhone skal du først lægge appen på hjemmeskærmen og åbne den derfra.' : 'Din browser kan ikke vise notifikationer.');
+  const perm = await Notification.requestPermission();   // skal komme først, mens trykket "gælder"
+  if (perm !== 'granted') throw new AppError('Du skal tillade notifikationer. Det kan du ændre i telefonens indstillinger.');
+  if (!pushState.key) pushState.key = (await api('push_info')).key;
+  if (!pushState.key) throw new AppError('Notifikationer er ikke helt klar endnu. Prøv igen om lidt.');
+  const reg = await navigator.serviceWorker.register('sw.js');
+  await navigator.serviceWorker.ready;
+  const opts = { userVisibleOnly: true, applicationServerKey: b64ToBytes(pushState.key) };
+  let sub = await reg.pushManager.getSubscription();
+  try { if (!sub) sub = await reg.pushManager.subscribe(opts); }
+  catch (e) { if (sub) await sub.unsubscribe().catch(() => {}); sub = await reg.pushManager.subscribe(opts).catch(() => null); }
+  if (!sub) throw new AppError('Telefonen kunne ikke slå notifikationer til. Prøv igen om lidt.');
+  await saveSub(sub);
+  pushState.sub = sub; pushState.devices = Math.max(1, pushState.devices);
+  store.set('tip-push', 'luk');
+}
+async function pushDisable() {
+  let sub = pushState.sub;
+  if (!sub && pushOK()) { const reg = await navigator.serviceWorker.getRegistration(); sub = reg ? await reg.pushManager.getSubscription() : null; }
+  if (sub) { await api('drop_push_sub', { p_endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+  pushState.sub = null;
+}
+const pushOn = () => pushOK() && !!pushState.sub && Notification.permission === 'granted';
+function pushSection() {
+  let body;
+  if (!pushOK()) body = isIOS() && !isStandalone()
+    ? '<p class="small">På iPhone kan du få notifikationer, når appen ligger på hjemmeskærmen. Tryk på Del-knappen i Safari, vælg "Føj til hjemmeskærm", og åbn appen derfra.</p>'
+    : '<p class="small">Din browser kan ikke vise notifikationer. Prøv Chrome eller Safari på telefonen.</p>';
+  else if (Notification.permission === 'denied') body = '<p class="small">Notifikationer er blokeret. Slå dem til for appen i telefonens indstillinger, og prøv igen.</p>';
+  else if (pushOn()) body = `<p class="small">Slået til på denne telefon. Du får besked, når du får en bøde, når nogen skriver om dine bøder, og dagen før d. 1., hvis du skylder.${me().can_council ? ' Som bøderåd får du også besked om nye forslag.' : ''}${me().can_elder ? ' Som ældsteråd får du besked om nye indsigelser.' : ''}${me().is_cashier ? ' Som kasserer får du besked om nye betalinger.' : ''}</p>
+    <div class="btn-row"><button class="btn ghost" data-act="push-test">Send en prøvebesked</button><button class="btn ghost" data-act="push-off">Slå fra</button></div>`;
+  else body = `<p class="small">Få besked på telefonen, når du får en bøde, når nogen skriver om dine bøder, og dagen før d. 1., hvis du skylder.</p>
+    <button class="btn primary block" data-act="push-on">Slå notifikationer til</button>`;
+  return `<section class="sec" id="push-sec"><div class="sec-h"><h2>Notifikationer</h2></div>${body}<p class="err" hidden></p></section>`;
+}
+function pushTip() {
+  if (!pushOK() || !pushState.checked || pushOn() || Notification.permission !== 'default' || store.get('tip-push') === 'luk') return '';
+  return `<div class="tip"><h3>Få besked på telefonen</h3><p class="small">Når du får en bøde, når nogen kommenterer, og dagen før d. 1., hvis du skylder.</p>
+    <div class="btn-row"><button class="btn primary sm" data-act="push-on">Slå notifikationer til</button><button class="linkbtn" data-act="tip-push-close">Ikke nu</button></div></div>`;
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'open') { try { location.hash = new URL(e.data.url).hash || '#hjem'; } catch (_) { /* ignorér */ } }
+});
+
 /* ---------- Ark (dialoger) ---------- */
 let lastFocus = null;
 function openSheet(kind, title, body) {
@@ -937,7 +1023,7 @@ function setMyReaction(fid, e) {
 function sheetObject(f) {
   const giver = f.proposer_id && f.proposer_id !== f.recipient_id ? nm(f.proposer_id) : '';
   openSheet('object', 'Gør indsigelse', `${fineCard(f, { actions: false })}
-    <p class="lead" style="margin-top:14px">Mener du, at bøden er forkert? Skriv hvorfor. Bøderådet afgør det${giver ? `, men ikke ${esc(giver)}, som gav bøden` : ''}. Mens de kigger på den, skal du ikke betale den, og den tæller ikke med i bøden for sen betaling.</p>
+    <p class="lead" style="margin-top:14px">Mener du, at bøden er forkert? Skriv hvorfor. Ældsterådet afgør det${giver ? `, men ikke ${esc(giver)}, som gav bøden` : ''}. Mens de kigger på den, skal du ikke betale den, og den tæller ikke med i bøden for sen betaling.</p>
     <div class="tip warn"><h3>Taber du, bliver bøden dobbelt</h3><p>Får du medhold, bliver bøden slettet. Får du ikke medhold, skal du betale <b>${kr(Math.min(f.amount * 2, DOUBLE_MAX))}</b> i stedet for ${kr(f.amount)}. Du kan kun gøre indsigelse én gang.</p></div>
     <form data-form="object" data-id="${esc(f.id)}" novalidate><label class="field"><span>Hvorfor er bøden forkert?</span><textarea class="inp" name="reason" maxlength="500" placeholder="Fx: Jeg havde fri den dag"></textarea></label>
       <p class="err" hidden></p><button class="btn primary block" type="submit">Send indsigelse</button></form>`);
@@ -990,6 +1076,7 @@ function sheetPerson(id) {
     admin = `<section class="sec"><div class="sec-h"><h2>Administration</h2></div>
       <form data-form="roles" data-id="${esc(id)}" novalidate><div class="switches">
         <label class="check"><input type="checkbox" name="council" ${p.is_council ? 'checked' : ''}><span><b>Bøderåd</b><br><span class="small muted">Kan godkende og afvise bøder.</span></span></label>
+        <label class="check"><input type="checkbox" name="elder" ${p.is_elder ? 'checked' : ''}><span><b>Ældsteråd</b><br><span class="small muted">Afgør indsigelser mod bøder.</span></span></label>
         <label class="check"><input type="checkbox" name="cashier" ${p.is_cashier ? 'checked' : ''}><span><b>Kasserer</b><br><span class="small muted">Bekræfter betalinger og registrerer kontanter.</span></span></label>
         <label class="check"><input type="checkbox" name="admin" ${p.is_admin ? 'checked' : ''}><span><b>Administrator</b><br><span class="small muted">Har alle rettigheder, også brugere og bødeliste.</span></span></label></div>
         <label class="field"><span>Område</span><select class="inp" name="area"><option value="">Intet område</option>${areas.map(a => `<option value="${esc(a.id)}" ${String(a.id) === String(p.area_id) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
@@ -1035,6 +1122,7 @@ function sheetArea(id) {
 function sheetProfile() {
   const p = mePerson();
   openSheet('profile', 'Min profil', `<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>
+    ${pushSection()}
     <section class="sec"><div class="sec-h"><h2>Skift navn</h2></div><form data-form="my-name" novalidate><label class="field"><input class="inp" name="name" value="${esc(me().name)}" maxlength="40" aria-label="Navn"></label><p class="err" hidden></p><button class="btn ghost block" type="submit">Gem navn</button></form></section>
     <section class="sec"><div class="sec-h"><h2>Skift kode</h2></div><form data-form="my-pw" novalidate>
       <label class="field"><span>Ny kode</span><input class="inp" name="pw" type="password" autocomplete="new-password" minlength="8"></label>
@@ -1095,7 +1183,15 @@ document.addEventListener('click', (ev) => {
   switch (act) {
     case 'close-sheet': return closeSheet();
     case 'retry': S = null; render(); return load();
-    case 'logout': return busy(el, async () => { await sb.auth.signOut().catch(() => {}); session = null; S = null; ui.give = null; closeSheet(true); render(); });
+    case 'logout': return busy(el, async () => { await pushDisable().catch(() => {}); pushState.checked = false; await sb.auth.signOut().catch(() => {}); session = null; S = null; ui.give = null; closeSheet(true); render(); });
+    case 'push-on': return busy(el, async () => {
+      try { await pushEnable(); } catch (e) { if (ui.sheetKind === 'profile') { const er = $('#push-sec .err'); if (er) { er.textContent = e.message; er.hidden = false; return; } } throw e; }
+      toast('Notifikationer er slået til');
+      if (ui.sheetKind === 'profile') sheetProfile(); else render();
+    });
+    case 'push-off': return busy(el, async () => { await pushDisable(); toast('Notifikationer er slået fra på denne telefon'); if (ui.sheetKind === 'profile') sheetProfile(); else render(); });
+    case 'push-test': return busy(el, async () => { await api('push_test'); toast('Prøvebeskeden er sendt. Den kommer om et øjeblik.'); });
+    case 'tip-push-close': store.set('tip-push', 'luk'); return render();
     case 'auth-mode': ui.auth = el.dataset.mode; ui.authMsg = ''; return renderAuth();
     case 'profile': return sheetProfile();
     case 'tip-close': store.set('tip-install', 'luk'); return render();
@@ -1217,7 +1313,7 @@ document.addEventListener('submit', (ev) => {
       if (!ok && String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor bøden afvises.');
       return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' }); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
     case 'object': if (String(d.reason || '').trim().length < 3) return fail('Skriv, hvorfor du mener, bøden er forkert.');
-      return busy(btn, async () => { await api('object_fine', { p_id: Number(id), p_reason: d.reason }); await after('Indsigelsen er sendt til bøderådet'); });
+      return busy(btn, async () => { await api('object_fine', { p_id: Number(id), p_reason: d.reason }); await after('Indsigelsen er sendt til ældsterådet'); });
     case 'judge': { const ok = form.dataset.ok === '1';
       if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
       return busy(btn, async () => { await api('decide_objection', { p_id: Number(id), p_accept: ok, p_note: d.note }); await after(ok ? 'Medhold givet. Bøden er slettet' : 'Indsigelsen er afvist. Bøden er fordoblet'); }); }
@@ -1245,6 +1341,7 @@ document.addEventListener('submit', (ev) => {
       const roles = { admin: !!d.admin, council: !!d.council, cashier: !!d.cashier };
       if (roles.admin !== p.is_admin || roles.council !== p.is_council || roles.cashier !== p.is_cashier)
         await api('admin_set_roles', { p_user: id, p_admin: roles.admin, p_council: roles.council, p_cashier: roles.cashier });
+      if (!!d.elder !== !!p.is_elder) await api('admin_set_elder', { p_user: id, p_elder: !!d.elder });
       const area = d.area ? Number(d.area) : null;
       if (String(area || '') !== String(p.area_id || '')) await api('admin_set_area', { p_user: id, p_area: area });
       if (String(d.name || '').trim() && String(d.name).trim() !== p.name) await api('admin_rename', { p_user: id, p_name: d.name });

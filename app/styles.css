@@ -244,6 +244,7 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .tag.red { background: var(--red-soft); color: var(--red); }
 .tag.teal { background: var(--green-soft); color: var(--green); }
 .tag.amber { background: var(--amber-soft); color: var(--amber); }
+.tag.sky { background: color-mix(in srgb, var(--sky) 16%, transparent); color: var(--sky); }
 
 /* ---------- Kort med opgaver og tips ---------- */
 .todo { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 18px; background: var(--ink); color: var(--bg); text-decoration: none; margin-top: 12px; }

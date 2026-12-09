@@ -415,7 +415,12 @@ const radio = async () => (await q(`select id from bk.fine_types where title = '
 const give = async (by, to, reason, now = true) => call(by, 'propose_fine',
   { p_recipient: to, p_type: await radio(), p_quantity: 1, p_amount: 50, p_reason: reason, p_approve_now: now });
 
-test('indsigelse: én gang, rådet afgør, og taber man, bliver bøden dobbelt', async () => {
+test('indsigelse: én gang, ældsterådet afgør, og taber man, bliver bøden dobbelt', async () => {
+  await rejects(call(U.Mette, 'admin_set_elder', { p_user: U.Mette, p_elder: true }), /Kun administratorer/);
+  await call(U.Tim, 'admin_set_elder', { p_user: U.Mette, p_elder: true });
+  await call(U.Tim, 'admin_set_elder', { p_user: U.Kurt, p_elder: true });
+  assert.equal((await call(U.Anders, 'app_state')).people.find(p => p.id === U.Mette).is_elder, true, 'alle kan se rollen');
+  assert.equal((await call(U.Mette, 'app_state')).me.can_elder, true);
   const f1 = await give(U.Kurt, U.Anders, 'Glemte radioen');
   const f2 = await give(U.Kurt, U.Anders, 'Glemte den igen');
   const pend = await give(U.Mette, U.Anders, 'Venter stadig', false);
@@ -426,7 +431,7 @@ test('indsigelse: én gang, rådet afgør, og taber man, bliver bøden dobbelt',
   await call(U.Anders, 'object_fine', { p_id: f1, p_reason: ' Jeg havde radioen med ' });
   await rejects(call(U.Anders, 'object_fine', { p_id: f1, p_reason: 'En gang til' }), /kun én gang/);
 
-  await rejects(call(U.Kasper, 'decide_objection', { p_id: f1, p_accept: true, p_note: 'Fint nok' }), /Kun bøderådet/);
+  await rejects(call(U.Kasper, 'decide_objection', { p_id: f1, p_accept: true, p_note: 'Fint nok' }), /Kun ældsterådet/);
   await rejects(call(U.Kurt, 'decide_objection', { p_id: f1, p_accept: false, p_note: 'Nej da' }), /gav selv bøden/);
   await rejects(call(U.Mette, 'decide_objection', { p_id: f1, p_accept: false, p_note: '' }), /3-300/);
   const st = await call(U.Kasper, 'app_state');
@@ -441,7 +446,7 @@ test('indsigelse: én gang, rådet afgør, og taber man, bliver bøden dobbelt',
   await rejects(call(U.Tim, 'decide_objection', { p_id: f1, p_accept: true, p_note: 'Fortryder' }), /allerede afgjort/);
 
   await call(U.Anders, 'object_fine', { p_id: f2, p_reason: 'Det var ikke mig' });
-  await rejects(call(U.Anders, 'decide_objection', { p_id: f2, p_accept: true, p_note: 'Enig med mig selv' }), /Kun bøderådet/);
+  await rejects(call(U.Anders, 'decide_objection', { p_id: f2, p_accept: true, p_note: 'Enig med mig selv' }), /Kun ældsterådet/);
   await call(U.Tim, 'decide_objection', { p_id: f2, p_accept: true, p_note: 'Det var Kurt selv' });
   const r2 = (await q('select status, amount, decided_by, decision_note from bk.fines where id = $1', [f2]))[0];
   assert.deepEqual([r2.status, r2.amount, r2.decided_by], ['annulled', 50, U.Tim], 'medhold sletter bøden');
@@ -503,4 +508,91 @@ test('kommentarer og reaktioner på bøder', async () => {
   assert.deepEqual((await mine()).find(r => r[0] === U.Anders), [U.Anders, '👍'], 'ny reaktion erstatter den gamle');
   await call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '👍' });
   assert.deepEqual(await mine(), [[U.Mette, '🔥']], 'samme reaktion igen fjerner den');
+});
+
+test('push: telefoner gemmes, og de rigtige får besked', async () => {
+  const sub = (n) => ({ p_endpoint: `https://push.example.com/${n}`, p_p256dh: 'B'.repeat(87), p_auth: 'a'.repeat(22) });
+  await rejects(call(null, 'save_push_sub', sub('x')), /permission denied|logget ind/);
+  await rejects(call(U.Anders, 'save_push_sub', { ...sub('y'), p_endpoint: 'http://usikker' }), /ugyldig/);
+  await rejects(call(U.Anders, 'push_test'), /Slå notifikationer til/);
+  for (const n of ['Tim', 'Anders', 'Mette', 'Kurt', 'Kasper']) await call(U[n], 'save_push_sub', sub(n));
+  assert.equal((await call(U.Anders, 'push_info')).devices, 1);
+  await q('truncate bk.push_queue, net.calls');
+  const inbox = async () => (await q(`select p.name, q.title, q.body, q.url from bk.push_queue q join bk.profiles p on p.id = q.user_id order by q.id`));
+  const first = (n) => n.split(' ')[0];
+  const names = (rows) => rows.map(r => first(r.name)).sort();
+
+  // Forslag -> bøderådet (ikke den, der foreslog)
+  const f = await give(U.Anders, U.Kasper, 'Push-forslag', false);
+  let box = await inbox();
+  assert.deepEqual(names(box), ['Kurt', 'Mette', 'Tim'], JSON.stringify(box));
+  assert.ok(box.every(r => r.title === 'Nyt bødeforslag' && /Anders foreslår Glemt radio \(50 kr\.\) til Kasper/.test(r.body)));
+  assert.ok((await q('select count(*)::int n from net.calls'))[0].n >= 1, 'edge-funktionen bliver kaldt');
+  const call1 = (await q('select url, headers from net.calls limit 1'))[0];
+  assert.match(call1.url, /functions\/v1\/send-push$/);
+  assert.equal(call1.headers['x-push-secret'], (await q('select trigger_secret from bk.push_config'))[0].trigger_secret);
+
+  // Godkendt -> modtageren og den, der foreslog
+  await q('truncate bk.push_queue');
+  await call(U.Mette, 'decide_fine', { p_id: f, p_approve: true });
+  box = await inbox();
+  assert.deepEqual(box.map(r => [first(r.name), r.title]).sort(), [['Anders', 'Din bøde er godkendt'], ['Kasper', 'Du har fået en bøde']]);
+  assert.equal(box.find(r => r.name === 'Kasper').url, `#boede-${f}`);
+
+  // Indsigelse -> rådet (ikke modtager/giver) og giveren; afgørelse -> den, der gjorde indsigelse
+  await q('truncate bk.push_queue');
+  await call(U.Kasper, 'object_fine', { p_id: f, p_reason: 'Ikke mig' });
+  box = await inbox();
+  assert.deepEqual(box.map(r => [first(r.name), r.title]).sort(), [['Anders', 'Indsigelse mod din bøde'], ['Kurt', 'Ny indsigelse'], ['Mette', 'Ny indsigelse'], ['Tim', 'Ny indsigelse']]);
+  await q('truncate bk.push_queue');
+  await call(U.Kurt, 'decide_objection', { p_id: f, p_accept: true, p_note: 'Det var en fejl' });
+  box = await inbox();
+  assert.deepEqual(box.map(r => [first(r.name), r.title]).sort(), [['Kasper', 'Du fik medhold'], ['Tim', 'En bøde er slettet']], JSON.stringify(box));
+
+  // Kommentar -> modtager, giver og tidligere kommentatorer, ikke en selv
+  await q('truncate bk.push_queue');
+  await call(U.Mette, 'add_comment', { p_fine: f, p_body: 'Godt klaret' });
+  assert.deepEqual(names(await inbox()), ['Anders', 'Kasper']);
+  await q('truncate bk.push_queue');
+  await call(U.Kasper, 'add_comment', { p_fine: f, p_body: 'Tak' });
+  box = await inbox();
+  assert.deepEqual(names(box), ['Anders', 'Mette']);
+  assert.equal(box[0].title, 'Kasper skrev om Glemt radio');
+
+  // Betaling -> kassereren; bekræftet -> den, der betalte
+  await q('truncate bk.push_queue');
+  const pay = await call(U.Anders, 'report_payment', { p_amount: 25, p_note: '' });
+  assert.deepEqual((await inbox()).map(r => [first(r.name), r.title]), [['Kasper', 'Ny betaling']]);
+  await q('truncate bk.push_queue');
+  const pid = pay ?? (await q(`select id from bk.payments where user_id = $1 and status = 'reported' order by id desc limit 1`, [U.Anders]))[0].id;
+  await call(U.Kasper, 'handle_payment', { p_id: pid, p_confirm: true, p_amount: 25, p_note: '' });
+  assert.deepEqual((await inbox()).map(r => [first(r.name), r.title]), [['Anders', 'Betalingen er modtaget']]);
+
+  // Slået fra -> ingen besked; prøvebesked
+  await call(U.Anders, 'drop_push_sub', { p_endpoint: sub('Anders').p_endpoint });
+  assert.equal((await call(U.Anders, 'push_info')).devices, 0);
+  await q('truncate bk.push_queue');
+  await call(U.Tim, 'push_test');
+  await rejects(call(U.Tim, 'push_test'), /Vent lidt/);
+  assert.deepEqual((await inbox()).map(r => [first(r.name), r.title]), [['Tim', 'Det virker!']]);
+});
+
+test('påmindelse dagen før d. 1. til dem, der skylder', async () => {
+  await q('truncate bk.push_queue');
+  await q(`create or replace function bk.today() returns date language sql stable set search_path = '' as $$ select date '2027-01-31' $$`);
+  try {
+    const owes = (await q(`select p.name from bk.profiles p join bk.push_subs s on s.user_id = p.id and s.active
+                           where p.active and bk.late_owed(p.id) > 0 order by p.name`)).map(r => r.name);
+    assert.ok(owes.length > 0, 'nogen skylder i testen');
+    const n = (await q('select bk.run_pay_reminder() as n'))[0].n;
+    assert.ok(n >= owes.length);
+    const box = await q(`select p.name, q.body from bk.push_queue q join bk.profiles p on p.id = q.user_id where q.tag = 'paamindelse' order by p.name`);
+    assert.deepEqual(box.map(r => r.name), owes);
+    assert.ok(box.every(r => /^I morgen d\. 1\. .*\(50 kr\.\)\. Du skylder \d+ kr\. Betal i dag/.test(r.body)), JSON.stringify(box));
+    assert.equal((await q('select bk.run_pay_reminder() as n'))[0].n, 0, 'kun én gang pr. måned');
+    await q(`create or replace function bk.today() returns date language sql stable set search_path = '' as $$ select date '2027-01-30' $$`);
+    assert.equal((await q('select bk.run_pay_reminder() as n'))[0].n, 0, 'kun dagen før d. 1.');
+  } finally {
+    await q(`create or replace function bk.today() returns date language sql stable set search_path = '' as $$ select (now() at time zone 'Europe/Copenhagen')::date $$`);
+  }
 });
