@@ -37,3 +37,4 @@ run supabase/migrations/018_ikon_naevn_reaktion.sql
 run supabase/migrations/019_udskyd_backup.sql
 run supabase/migrations/019b_rettigheder.sql
 run supabase/migrations/020_ikon_indsigelse.sql
+run supabase/migrations/021_indsigelse_pause.sql

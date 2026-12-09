@@ -763,6 +763,9 @@ test('tal på app-ikonet, @nævn i kommentarer og besked om reaktioner', async (
   assert.equal(await badge(U.Kasper), kasperBefore + 1, 'kassereren skal bekræfte betalingen');
   await call(U.Søren, 'object_fine', { p_id: f2, p_reason: 'Uenig' });
   assert.equal(await badge(U.Søren), 0, 'en bøde med indsigelse skal ikke betales nu');
+  let sp = (await call(U.Søren, 'app_state')).people.find(p => p.id === U.Søren);
+  assert.deepEqual([sp.fined, sp.balance], [50, 50], 'mens indsigelsen venter, skylder man ikke bøden (Tims ønske)');
+  assert.ok(!(await call(U.Søren, 'app_state')).fines.find(f => String(f.id) === String(f2)).paid_amount, 'betalinger går ikke til bøden med indsigelse');
   const f3 = await give(U.Tim, U.Søren, 'Tredje');
   await call(U.Søren, 'report_payment', { p_amount: 50, p_note: '' });
   assert.equal(await badge(U.Søren), 0, 'betalt alt andet end bøden med indsigelse: intet mangler (Tims fejl)');

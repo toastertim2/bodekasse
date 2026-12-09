@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.11.4';
+const VERSION = '1.12.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -198,11 +198,12 @@ function updateBadge() {
 }
 const DOUBLE_MAX = 20000;
 /* Det, man selv mangler at betale, minus det man har meldt betalt og bøder med en indsigelse, der venter. */
+/* Bøder med en indsigelse, der venter, skylder man ikke (Tims ønske): serveren regner dem
+   ikke med i saldoen. Her bruges summen kun til at vise, hvad der er sat på pause. */
 function myFrozen() {
-  return S.fines.filter(f => f.recipient_id === me().id && objPending(f))
-    .reduce((t, f) => t + Math.max(0, f.amount - (f.paid_amount || 0)), 0);
+  return S.fines.filter(f => f.recipient_id === me().id && objPending(f)).reduce((t, f) => t + f.amount, 0);
 }
-function myOpen() { const p = mePerson(); return Math.max(0, (p.balance || 0) - (p.reported || 0) - myFrozen()); }
+function myOpen() { const p = mePerson(); return Math.max(0, (p.balance || 0) - (p.reported || 0)); }
 const EMOJI = ['😂', '👍', '👎', '🔥', '😮', '🤡', '🤥'];
 function calcLine(f) {
   const std = f.base_amount * f.quantity;
@@ -406,13 +407,15 @@ function viewHome() {
     slip = `<section class="balance ticket-cut"><p class="lbl">Du skylder</p><p class="big">${kr(bal)}</p>
       <p class="sub">Bøder i alt ${kr(p.fined)} · Betalt ${kr(p.paid)}</p>
       ${waiting ? `<span class="wait">${kr(waiting)} venter på kassereren</span>` : ''}
-      ${frozen ? `<span class="wait">${kr(frozen)} venter på din indsigelse</span>` : ''}
+
       ${toPay > 0 ? `<div><button class="btn dark" data-act="pay">Betal ${kr(toPay)}</button></div>` : ''}</section>`;
   } else {
     slip = `<section class="balance zero ticket-cut"><p class="lbl">${bal < 0 ? 'Du har penge til gode' : 'Du skylder ingenting'}</p>
       <p class="big">${kr(Math.abs(bal))}</p><p class="sub">Bøder i alt ${kr(p.fined)} · Betalt ${kr(p.paid)}</p>
       ${waiting ? `<span class="wait">${kr(waiting)} venter på kassereren</span>` : ''}</section>`;
   }
+  // Bøder med indsigelse står uden for saldoen, til ældsterådet har afgjort dem.
+  if (frozen) slip = slip.replace('</section>', `<span class="wait">${kr(frozen)} er sat på pause, mens din indsigelse behandles</span></section>`);
   const todos = [];
   const nd = toDecide().length, nc = toConfirm().length;
   if (nd) todos.push(`<a class="todo" href="#styring-raad"><span class="n">${nd}</span><span class="grow">${nd === 1 ? 'forslag venter' : 'forslag venter'} på bøderådet</span><span class="arrow">›</span></a>`);
