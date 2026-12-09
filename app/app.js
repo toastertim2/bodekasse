@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -186,18 +186,19 @@ function renderMessage(title, text, withLogout) {
 }
 
 /* ---------- Log ind og opret ---------- */
-const SUN = `<svg class="sun-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="7" fill="#ffc928"/><path d="M16 2v4.5M16 25.5V30M2 16h4.5M25.5 16H30M6.1 6.1l3.2 3.2M22.7 22.7l3.2 3.2M6.1 25.9l3.2-3.2M22.7 9.3l3.2-3.2" stroke="#ffc928" stroke-width="3" stroke-linecap="round"/></svg>`;
+/* Solen fra parkens logo (brugt med parkens tilladelse), tegnet op som vektor. */
+const SUN_INNER = `<g fill="#ffcc00" stroke="#002f63" stroke-width="1.4"><ellipse cy="-17.5" rx="4.6" ry="8.6" transform="rotate(-18)"/><ellipse cy="-17.5" rx="4.8" ry="8.8" transform="rotate(19)"/><ellipse cy="-17.8" rx="4.6" ry="8.6" transform="rotate(55)"/><ellipse cy="-18" rx="4.6" ry="8.4" transform="rotate(93)"/><ellipse cy="-18" rx="4.6" ry="8.8" transform="rotate(133)"/><ellipse cy="-19.5" rx="5" ry="9.6" transform="rotate(168)"/><ellipse cy="-18.5" rx="4.8" ry="9.2" transform="rotate(200)"/><ellipse cy="-17.5" rx="4.6" ry="8.4" transform="rotate(232)"/><ellipse cy="-17" rx="4.6" ry="8.2" transform="rotate(275)"/><ellipse cy="-17.5" rx="4.6" ry="8.4" transform="rotate(313)"/><circle r="12.6"/></g><g fill="#002f63"><ellipse cx="-3.4" cy="-3.6" rx="1" ry="1.5"/><ellipse cx="2.8" cy="-3.7" rx="1" ry="1.5"/></g><path d="M-2.6 2.4c0 3.4 1.2 4.6 2.7 4.6s2.6-1.3 2.7-4.7M-3.7 2.5h2.1M1.8 2.3h2.1" fill="none" stroke="#002f63" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>`;
+const SUN = `<svg class="sun-mark" viewBox="-30 -30 60 60" aria-hidden="true">${SUN_INNER}</svg>`;
 const FLAGS = `<svg class="flags" viewBox="0 0 400 34" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><path d="M0 3Q100 31 200 3T400 3" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(25.0 9.1) rotate(11.9)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(50.0 13.5) rotate(8.0)"/><path d="M-7 0h14l-7 15z" fill="#ffffff" transform="translate(75.0 16.1) rotate(4.0)"/><path d="M-7 0h14l-7 15z" fill="#5bb8ec" transform="translate(100.0 17.0) rotate(0.0)"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(125.0 16.1) rotate(-4.0)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(150.0 13.5) rotate(-8.0)"/><path d="M-7 0h14l-7 15z" fill="#ffffff" transform="translate(175.0 9.1) rotate(-11.9)"/><path d="M-7 0h14l-7 15z" fill="#5bb8ec" transform="translate(225.0 9.1) rotate(11.9)"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(250.0 13.5) rotate(8.0)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(275.0 16.1) rotate(4.0)"/><path d="M-7 0h14l-7 15z" fill="#ffffff" transform="translate(300.0 17.0) rotate(0.0)"/><path d="M-7 0h14l-7 15z" fill="#5bb8ec" transform="translate(325.0 16.1) rotate(-4.0)"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(350.0 13.5) rotate(-8.0)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(375.0 9.1) rotate(-11.9)"/></svg>`;
-/* En sol bag en billet med "BØDE" på. Egen tegning, ikke parkens logo. */
-const heroArt = `<svg class="hero-art" viewBox="0 0 300 170" aria-hidden="true">
-  <g transform="translate(214 58)"><circle r="34" fill="#ffc928"/>
-  <g stroke="#ffc928" stroke-width="6" stroke-linecap="round" opacity=".9">${[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map(a => `<line x1="0" y1="-44" x2="0" y2="-56" transform="rotate(${a})"/>`).join('')}</g></g>
+/* Parkens sol bag en billet med "BØDE" på. */
+const heroArt = `<svg class="hero-art" viewBox="0 0 300 192" aria-hidden="true">
+  <g transform="translate(236 56) scale(2)">${SUN_INNER}</g>
   <defs><clipPath id="hero-tk"><path d="M52 64h186a12 12 0 0 1 12 12v19a12 12 0 0 0 0 24v19a12 12 0 0 1-12 12H52a12 12 0 0 1-12-12v-19a12 12 0 0 0 0-24V76a12 12 0 0 1 12-12z"/></clipPath></defs>
-  <g transform="rotate(-6 145 107)"><g clip-path="url(#hero-tk)"><rect x="40" y="64" width="210" height="86" fill="#fff"/><rect x="40" y="64" width="54" height="86" fill="#d93a26"/>
+  <g transform="translate(-18 28) rotate(-6 145 107)"><g clip-path="url(#hero-tk)"><rect x="40" y="64" width="210" height="86" fill="#fff"/><rect x="40" y="64" width="54" height="86" fill="#d93a26"/>
   <text x="67" y="116" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="900" font-size="22" fill="#fff" transform="rotate(-90 67 107)">Nº 1</text></g>
-  <line x1="94" y1="68" x2="94" y2="146" stroke="#1d7a33" stroke-width="2.5" stroke-dasharray="5 6" opacity=".45"/>
+  <line x1="94" y1="68" x2="94" y2="146" stroke="#48ae0d" stroke-width="2.5" stroke-dasharray="5 6" opacity=".6"/>
   <text x="172" y="111" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="900" font-size="40" fill="#d93a26" letter-spacing="1">BØDE</text>
-  <text x="172" y="137" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="800" font-size="20" fill="#14321f">50 kr.</text></g></svg>`;
+  <text x="172" y="137" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="800" font-size="20" fill="#002f63">50 kr.</text></g></svg>`;
 function renderAuth() {
   const signup = ui.auth === 'signup';
   const areas = ui.signupAreas || [];
@@ -586,6 +587,7 @@ function viewSettings() {
       <button class="btn primary block" type="submit">Gem indstillinger</button>
     </form>
     ${lateFeeSection()}
+    ${artigSection()}
     <section class="sec"><div class="sec-h"><h2>Områder</h2><button class="linkbtn" data-act="edit-area">Tilføj område</button></div>
       ${areas.length ? `<div class="rows">${areas.map(a => `<button class="row" data-act="edit-area" data-id="${esc(a.id)}"><span class="grow"><span class="t">${esc(a.name)}${a.active ? '' : ' <span class="tag">Arkiveret</span>'}</span>
         <span class="s">${plural(S.people.filter(p => String(p.area_id) === String(a.id)).length, 'person', 'personer')}</span></span></button>`).join('')}</div>` : '<p class="empty">Ingen områder.</p>'}</section>
@@ -646,22 +648,48 @@ function exportCsv(kind) {
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
   toast(`${name} er hentet`);
 }
-function lateFeeSection() {
-  const s = S.settings, runs = S.late_fee_runs || [];
-  const types = S.fine_types.filter(t => t.active || String(t.id) === String(s.late_fee_type_id));
-  const month = S.today.slice(0, 7) + '-01', doneNow = runs.some(r => r.month === month);
+/* Automatiske bøder den 1. i måneden: sen betaling og Artigbøden. */
+function autoFineSection(o) {
+  const types = S.fine_types.filter(t => t.active || String(t.id) === String(o.typeId));
   const monthName = (m) => new Intl.DateTimeFormat('da-DK', { month: 'long', year: 'numeric' }).format(dateOnly(m));
-  return `<section class="sec"><div class="sec-h"><h2>Sen betaling</h2></div>
-    <form data-form="late-fee" novalidate>
-      <label class="check"><input type="checkbox" name="enabled" ${s.late_fee_enabled ? 'checked' : ''}><span><b>Giv automatisk bøde den 1. i måneden</b><br><span class="small muted">Alle, der skylder penge den 1. ved 1-tiden om natten, får bøden. Betalinger, der venter på kassereren, tæller som betalt.</span></span></label>
-      <label class="field"><span>Hvilken bøde?</span><select class="inp" name="type"><option value="">Vælg bøde</option>${types.map(t => `<option value="${esc(t.id)}" ${String(t.id) === String(s.late_fee_type_id) ? 'selected' : ''}>${esc(t.title)} (${kr(t.amount)})</option>`).join('')}</select></label>
+  const doneNow = o.runs.some(r => r.month === o.month);
+  return `<section class="sec"><div class="sec-h"><h2>${esc(o.title)}</h2></div>
+    <form data-form="${o.form}" novalidate>
+      <label class="check"><input type="checkbox" name="enabled" ${o.enabled ? 'checked' : ''}><span><b>${esc(o.label)}</b><br><span class="small muted">${esc(o.help)}</span></span></label>
+      <label class="field"><span>Hvilken bøde?</span><select class="inp" name="type"><option value="">Vælg bøde</option>${types.map(t => `<option value="${esc(t.id)}" ${String(t.id) === String(o.typeId) ? 'selected' : ''}>${esc(t.title)} (${kr(t.amount)})</option>`).join('')}</select></label>
       <p class="err" hidden></p>
       <button class="btn primary block" type="submit">Gem</button>
     </form>
-    ${runs.length ? `<div class="rows" style="margin-top:12px">${runs.slice(0, 6).map(r => `<div class="row" style="cursor:default"><span class="grow"><span class="t">${esc(monthName(r.month))}</span><span class="s">${r.fined ? `${plural(r.fined, 'bøde', 'bøder')} · ${kr(r.total)}` : 'Ingen skyldte penge'} · ${r.by_id ? `startet af ${esc(nm(r.by_id))}` : 'automatisk'} ${esc(fmtWhen(r.at))}</span></span></div>`).join('')}</div>` : ''}
-    ${s.late_fee_enabled && !doneNow ? `<p class="small muted" style="margin-top:12px">Ikke givet endnu for ${esc(monthName(month))}. Hvis den automatiske kørsel er gået tabt, kan du give den nu.</p>
-      <button class="btn ghost sm" data-act="run-late-fee">Giv bøden for sen betaling nu</button>` : ''}
+    ${o.runs.length ? `<div class="rows" style="margin-top:12px">${o.runs.slice(0, 6).map(r => `<div class="row" style="cursor:default"><span class="grow"><span class="t">${esc(o.runLabel(monthName(r.month)))}</span><span class="s">${r.fined ? `${plural(r.fined, 'bøde', 'bøder')} · ${kr(r.total)}` : esc(o.none)} · ${r.by_id ? `startet af ${esc(nm(r.by_id))}` : 'automatisk'} ${esc(fmtWhen(r.at))}</span></span></div>`).join('')}</div>` : ''}
+    ${o.enabled && !doneNow ? `<p class="small muted" style="margin-top:12px">${esc(o.notYet(monthName(o.month)))} Hvis den automatiske kørsel er gået tabt, kan du give den nu.</p>
+      <button class="btn ghost sm" data-act="${o.act}">${esc(o.runNow)}</button>` : ''}
   </section>`;
+}
+function lateFeeSection() {
+  const s = S.settings;
+  return autoFineSection({
+    title: 'Sen betaling', form: 'late-fee', act: 'run-late-fee',
+    enabled: s.late_fee_enabled, typeId: s.late_fee_type_id, runs: S.late_fee_runs || [],
+    month: S.today.slice(0, 7) + '-01',
+    label: 'Giv automatisk bøde den 1. i måneden',
+    help: 'Alle, der skylder penge den 1. ved 1-tiden om natten, får bøden. Betalinger, der venter på kassereren, tæller som betalt.',
+    runLabel: (m) => m, none: 'Ingen skyldte penge',
+    notYet: (m) => `Ikke givet endnu for ${m}.`, runNow: 'Giv bøden for sen betaling nu'
+  });
+}
+function artigSection() {
+  const s = S.settings;
+  const d = dateOnly(S.today.slice(0, 7) + '-01'); d.setMonth(d.getMonth() - 1);
+  const last = localISO(d).slice(0, 7) + '-01';
+  return autoFineSection({
+    title: 'Artigbøde', form: 'artig', act: 'run-artig',
+    enabled: s.artig_enabled, typeId: s.artig_type_id, runs: S.artig_runs || [],
+    month: last,
+    label: 'Giv automatisk Artigbøde den 1. i måneden',
+    help: 'Alle, der ikke fik nogen bøde af en kollega i måneden før, får bøden. Afviste og annullerede bøder tæller ikke, og det gør automatiske bøder heller ikke. Man skal have været oprettet, før måneden sluttede. Den gives lige efter bøden for sen betaling.',
+    runLabel: (m) => `For ${m}`, none: 'Ingen skulle have den',
+    notYet: (m) => `Ikke givet endnu for ${m}.`, runNow: 'Giv Artigbøden nu'
+  });
 }
 function viewLog() {
   const ev = S.events || [];
@@ -911,6 +939,8 @@ document.addEventListener('click', (ev) => {
     case 'export': return exportCsv(el.dataset.k);
     case 'run-late-fee': if (!el.dataset.confirmed) return sheetConfirm('Giv bøden for sen betaling nu?', 'Alle, der skylder penge lige nu, får bøden. Det sker kun én gang pr. måned.', 'run-late-fee', '', '', 'Giv bøden');
       return busy(el, async () => { const n = await api('admin_run_late_fees'); await after(n ? `${plural(n, 'bøde', 'bøder')} givet` : 'Ingen skyldte penge'); });
+    case 'run-artig': if (!el.dataset.confirmed) return sheetConfirm('Giv Artigbøden nu?', 'Alle, der ikke fik nogen bøde af en kollega i sidste måned, får Artigbøden. Det sker kun én gang pr. måned.', 'run-artig', '', '', 'Giv bøden');
+      return busy(el, async () => { const n = await api('admin_run_artig'); await after(n ? `${plural(n, 'Artigbøde', 'Artigbøder')} givet` : 'Ingen skulle have Artigbøden'); });
     case 'new-invite': { const i = $('input[name=code]'); if (i) { i.value = newInviteCode(); i.focus(); } toast('Ny kode lavet. Husk at gemme.'); return; }
   }
 });
@@ -972,6 +1002,9 @@ document.addEventListener('submit', (ev) => {
     case 'late-fee': { const on = !!d.enabled, type = d.type ? Number(d.type) : null;
       if (on && !type) return fail('Vælg hvilken bøde der skal gives.');
       return busy(btn, async () => { await api('admin_save_late_fee', { p_enabled: on, p_type: type }); await after('Gemt'); }); }
+    case 'artig': { const on = !!d.enabled, type = d.type ? Number(d.type) : null;
+      if (on && !type) return fail('Vælg hvilken bøde der skal gives.');
+      return busy(btn, async () => { await api('admin_save_artig', { p_enabled: on, p_type: type }); await after('Gemt'); }); }
     case 'roles': return busy(btn, async () => {
       const p = P.get(id);
       const roles = { admin: !!d.admin, council: !!d.council, cashier: !!d.cashier };

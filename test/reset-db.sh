@@ -13,3 +13,5 @@ if [ "$1" = "rigtig" ]; then run supabase/migrations/002_boedeliste.sql; else ru
 run supabase/migrations/003_tims_svar.sql
 run supabase/migrations/005_kasserer.sql
 run supabase/migrations/006_navn.sql
+run supabase/migrations/007_artig.sql
+run supabase/migrations/007b_rettigheder.sql

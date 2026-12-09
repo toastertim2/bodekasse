@@ -254,6 +254,23 @@ await tim.waitForSelector('form[data-form=late-fee]');
 await shot(tim, 'sen-betaling', true);
 step(`Regneark hentet, ${late} bøder for sen betaling givet`);
 
+// 10d. Artigbøden: valgt automatisk, og en kørsel nu giver ingen (alle er nye i denne måned)
+await tim.waitForSelector('form[data-form=artig]');
+const artigSel = await tim.inputValue('form[data-form=artig] select[name=type]');
+const artigTitle = (await db.query('select title from bk.fine_types where id = $1', [artigSel])).rows[0].title;
+assert.equal(artigTitle, 'Artigbøde', 'Artigbøden er valgt');
+await tim.click('[data-act=run-artig]');
+await tim.click('.sheet [data-act=run-artig][data-confirmed="1"]');
+await tim.waitForFunction(() => /Artigbøde/.test(document.querySelector('.toast.show')?.textContent || ''), null, { timeout: 8000 })
+  .catch(async () => assert.fail('Forkert besked: ' + await tim.textContent('.toast')));
+assert.match(await tim.textContent('.toast'), /Ingen skulle have Artigbøden/);
+const artigN = (await db.query(`select count(*)::int n from bk.fines where fine_type_id = $1`, [artigSel])).rows[0].n;
+assert.equal(artigN, 0, 'nye brugere får ikke Artigbøde for sidste måned');
+await tim.waitForSelector('form[data-form=artig]');
+await tim.evaluate(() => document.querySelector('form[data-form=artig]').scrollIntoView());
+await shot(tim, 'artigboede');
+step('Artigbøden er sat op og tjekket');
+
 // 11. Glemt kode: Tim laver midlertidig kode til Anders
 await tim.goto(`${BASE}/#styring-brugere`); await tim.reload(); await tim.waitForSelector('#user-list');
 await tim.click('#user-list .row:has-text("Anders B")');

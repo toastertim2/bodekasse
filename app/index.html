@@ -6,8 +6,7 @@
 <title>Områdets Bødekasse</title>
 <meta name="description" content="Områdets bødekasse: giv bøder fra bødelisten, få dem godkendt af bøderådet, og betal med MobilePay.">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#1d7a33" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#14532a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#70cc3a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,12 +15,12 @@
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preload" href="fonts/nunito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=1.2.0">
+<link rel="stylesheet" href="styles.css?v=1.3.0">
 </head>
 <body>
 <div id="app" class="app" aria-live="polite">
   <div class="boot">
-    <svg class="sun-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="7" fill="#ffc928"/><path d="M16 2v4.5M16 25.5V30M2 16h4.5M25.5 16H30M6.1 6.1l3.2 3.2M22.7 22.7l3.2 3.2M6.1 25.9l3.2-3.2M22.7 9.3l3.2-3.2" stroke="#ffc928" stroke-width="3" stroke-linecap="round"/></svg>
+    <svg class="sun-mark" viewBox="-30 -30 60 60" aria-hidden="true"><g fill="#ffcc00" stroke="#002f63" stroke-width="1.4"><ellipse cy="-17.5" rx="4.6" ry="8.6" transform="rotate(-18)"/><ellipse cy="-17.5" rx="4.8" ry="8.8" transform="rotate(19)"/><ellipse cy="-17.8" rx="4.6" ry="8.6" transform="rotate(55)"/><ellipse cy="-18" rx="4.6" ry="8.4" transform="rotate(93)"/><ellipse cy="-18" rx="4.6" ry="8.8" transform="rotate(133)"/><ellipse cy="-19.5" rx="5" ry="9.6" transform="rotate(168)"/><ellipse cy="-18.5" rx="4.8" ry="9.2" transform="rotate(200)"/><ellipse cy="-17.5" rx="4.6" ry="8.4" transform="rotate(232)"/><ellipse cy="-17" rx="4.6" ry="8.2" transform="rotate(275)"/><ellipse cy="-17.5" rx="4.6" ry="8.4" transform="rotate(313)"/><circle r="12.6"/></g><g fill="#002f63"><ellipse cx="-3.4" cy="-3.6" rx="1" ry="1.5"/><ellipse cx="2.8" cy="-3.7" rx="1" ry="1.5"/></g><path d="M-2.6 2.4c0 3.4 1.2 4.6 2.7 4.6s2.6-1.3 2.7-4.7M-3.7 2.5h2.1M1.8 2.3h2.1" fill="none" stroke="#002f63" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <p class="boot-title">Områdets Bødekasse</p>
     <p class="boot-sub">Henter&nbsp;…</p>
   </div>
@@ -29,8 +28,8 @@
 <div id="sheet" class="sheet-wrap" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <noscript><p style="padding:24px">Områdets Bødekasse kræver JavaScript. Slå det til i din browser.</p></noscript>
-<script src="config.js?v=1.2.0"></script>
+<script src="config.js?v=1.3.0"></script>
 <script src="vendor/supabase-2.119.2.js"></script>
-<script src="app.js?v=1.2.0"></script>
+<script src="app.js?v=1.3.0"></script>
 </body>
 </html>

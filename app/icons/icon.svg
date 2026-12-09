@@ -1,16 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#1d7a33"/>
-  <g transform="translate(372 146)" fill="#ffc928">
-    <circle r="62"/>
-    <g stroke="#ffc928" stroke-width="16" stroke-linecap="round">
-      <line y1="-82" y2="-104"/><line y1="-82" y2="-104" transform="rotate(45)"/><line y1="-82" y2="-104" transform="rotate(90)"/><line y1="-82" y2="-104" transform="rotate(135)"/>
-      <line y1="-82" y2="-104" transform="rotate(180)"/><line y1="-82" y2="-104" transform="rotate(225)"/><line y1="-82" y2="-104" transform="rotate(270)"/><line y1="-82" y2="-104" transform="rotate(315)"/>
-    </g>
-  </g>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#70cc3a"/><stop offset="1" stop-color="#48ae0d"/></linearGradient></defs>
+  <rect width="512" height="512" fill="url(#g)"/>
+  <g transform="translate(366 134) scale(3.5)"><g fill="#ffcc00" stroke="#002f63" stroke-width="1.4"><ellipse cy="-17.5" rx="4.6" ry="8.6" transform="rotate(-18)"/><ellipse cy="-17.5" rx="4.8" ry="8.8" transform="rotate(19)"/><ellipse cy="-17.8" rx="4.6" ry="8.6" transform="rotate(55)"/><ellipse cy="-18" rx="4.6" ry="8.4" transform="rotate(93)"/><ellipse cy="-18" rx="4.6" ry="8.8" transform="rotate(133)"/><ellipse cy="-19.5" rx="5" ry="9.6" transform="rotate(168)"/><ellipse cy="-18.5" rx="4.8" ry="9.2" transform="rotate(200)"/><ellipse cy="-17.5" rx="4.6" ry="8.4" transform="rotate(232)"/><ellipse cy="-17" rx="4.6" ry="8.2" transform="rotate(275)"/><ellipse cy="-17.5" rx="4.6" ry="8.4" transform="rotate(313)"/><circle r="12.6"/></g><g fill="#002f63"><ellipse cx="-3.4" cy="-3.6" rx="1" ry="1.5"/><ellipse cx="2.8" cy="-3.7" rx="1" ry="1.5"/></g><path d="M-2.6 2.4c0 3.4 1.2 4.6 2.7 4.6s2.6-1.3 2.7-4.7M-3.7 2.5h2.1M1.8 2.3h2.1" fill="none" stroke="#002f63" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></g>
   <defs><clipPath id="t"><path d="M98 196h316a24 24 0 0 1 24 24v50a28 28 0 0 0 0 56v50a24 24 0 0 1-24 24H98a24 24 0 0 1-24-24v-50a28 28 0 0 0 0-56v-50a24 24 0 0 1 24-24z"/></clipPath></defs>
   <g transform="rotate(-8 256 298)">
     <g clip-path="url(#t)"><rect x="74" y="196" width="364" height="204" fill="#fff"/><rect x="74" y="196" width="92" height="204" fill="#d93a26"/></g>
-    <line x1="166" y1="206" x2="166" y2="390" stroke="#1d7a33" stroke-width="7" stroke-dasharray="14 14" opacity=".45"/>
-    <text x="304" y="348" text-anchor="middle" font-family="Nunito, Arial, sans-serif" font-weight="900" font-size="132" fill="#14321f">kr.</text>
+    <line x1="166" y1="206" x2="166" y2="390" stroke="#48ae0d" stroke-width="7" stroke-dasharray="14 14" opacity=".6"/>
+    <text x="304" y="348" text-anchor="middle" font-family="Nunito, Arial, sans-serif" font-weight="900" font-size="132" fill="#002f63">kr.</text>
   </g>
 </svg>

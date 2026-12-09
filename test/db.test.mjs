@@ -356,3 +356,48 @@ test('bøde for sen betaling gives automatisk én gang om måneden', async () =>
   assert.ok(st.fines.some(f => f.fine_type_id == tid && f.proposer_id === null), 'automatiske bøder ses i appen');
   await rejects(call(U.Tim, 'admin_delete_fine_type', { p_id: tid }), /givet til nogen|sen betaling/);
 });
+
+test('Artigbøden gives til dem, der ikke fik bøder af kolleger i måneden før', async () => {
+  const tid = await call(U.Tim, 'admin_save_fine_type', { p_id: null, p_title: 'Artigbøde', p_description: '', p_amount: 50, p_active: true, p_sort: 3 });
+  await rejects(call(U.Anders, 'admin_save_artig', { p_enabled: true, p_type: tid }), /Kun administratorer/);
+  await rejects(call(U.Tim, 'admin_save_artig', { p_enabled: true, p_type: null }), /Vælg hvilken bøde/);
+  await call(U.Tim, 'admin_save_artig', { p_enabled: false, p_type: tid });
+  await rejects(call(U.Tim, 'admin_run_artig'), /slået fra/);
+  assert.equal((await q('select bk.run_artig_fees() as n'))[0].n, 0, 'intet sker, når den er slået fra');
+  await call(U.Tim, 'admin_save_artig', { p_enabled: true, p_type: tid });
+
+  // Lad som om alle har været med hele sidste måned. Kasper er ny i denne måned.
+  await q(`update bk.profiles set created_at = now() - interval '70 days'`);
+  await q(`update bk.profiles set created_at = now() where id = $1`, [U.Kasper]);
+  const last = `((date_trunc('month', bk.today()) - interval '20 days')::timestamp at time zone 'Europe/Copenhagen')`;
+  const other = (await q(`select id from bk.fine_types where title = 'Glemt radio'`))[0].id;
+  const put = (who, by, status) => q(
+    `insert into bk.fines (fine_type_id, title, base_amount, quantity, amount, recipient_id, proposer_id, reason,
+                           happened_on, status, decided_at, created_at)
+     values ($1, 'Glemt radio', 50, 1, 50, $2, $3, '', ${last}::date, $4, ${last}, ${last})`, [other, who, by, status]);
+  await put(U.Kurt, U.Tim, 'approved');     // fik en bøde af en kollega: ingen Artigbøde
+  await put(U.Anders, U.Tim, 'rejected');   // afvist bøde tæller ikke
+  await put(U.Mette, null, 'approved');     // automatisk bøde tæller ikke
+
+  const active = (await q('select id from bk.profiles where active')).map(r => r.id);
+  for (const id of [U.Kurt, U.Kasper, U.Anders, U.Mette]) assert.ok(active.includes(id));
+  const expected = active.filter(id => id !== U.Kurt && id !== U.Kasper).sort();
+
+  const n = await call(U.Tim, 'admin_run_artig');
+  assert.equal(n, expected.length);
+  const got = await q('select recipient_id, amount, proposer_id, status, reason from bk.fines where fine_type_id = $1', [tid]);
+  assert.deepEqual(got.map(r => r.recipient_id).sort(), expected);
+  assert.ok(got.every(r => r.amount === 50 && r.proposer_id === null && r.status === 'approved'
+    && /^Ingen bøder i [a-z]+\. Alt for artig\.$/.test(r.reason)), JSON.stringify(got));
+  await rejects(call(U.Tim, 'admin_run_artig'), /allerede givet/);
+  assert.equal((await q('select bk.run_artig_fees() as n'))[0].n, 0, 'kører kun én gang pr. måned');
+  await q('select bk.run_monthly_fees()');
+  assert.equal((await q('select count(*)::int as n from bk.fines where fine_type_id = $1', [tid]))[0].n, expected.length, 'den samlede kørsel giver ikke dobbelt');
+
+  const st = await call(U.Tim, 'app_state');
+  assert.equal(st.artig_runs.length, 1);
+  assert.equal(st.artig_runs[0].fined, expected.length);
+  assert.equal(String(st.settings.artig_type_id), String(tid));
+  assert.equal(st.settings.artig_enabled, true);
+  assert.equal((await call(U.Anders, 'app_state')).artig_runs, null, 'kun admin ser kørslerne');
+});
