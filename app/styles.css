@@ -402,8 +402,8 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 
 /* iPhone-app fra hjemmeskærmen: iOS (26.1 og nyere) tegner en mørk, sløret kant ca. 100 punkter ned
    over toppen af siden. Den kan siden ikke fjerne, så navn, logo og knapper flyttes ned under den. */
-.ios-app .top { padding-top: calc(env(safe-area-inset-top) + 10px); }
-.ios-app .auth-hero { padding-top: calc(18px + env(safe-area-inset-top)); }
+.ios-app .top { padding-top: env(safe-area-inset-top); }
+.ios-app .auth-hero { padding-top: calc(8px + env(safe-area-inset-top)); }
 .ios-app .sheet { max-height: calc(100vh - env(safe-area-inset-top) - 48px); max-height: calc(100dvh - env(safe-area-inset-top) - 48px); }
 
 /* ---------- Rangliste og statistik ---------- */
