@@ -567,6 +567,12 @@ step('Rangliste (bødekonge og bødegivere), statistik (bøder, områder, måned
 // 18c. Profilbillede, bødehistorik, søgning og filtre
 await tim.click('.me-btn'); await tim.waitForSelector('#av-sec');
 await tim.setInputFiles('#av-sec input[type=file]', new URL('../app/icons/icon-512.png', import.meta.url).pathname);
+await tim.waitForSelector('#crop-cv');
+await tim.locator('#crop-zoom').fill('60');
+const st = await tim.locator('#crop-stage').boundingBox();
+await tim.mouse.move(st.x + 140, st.y + 140); await tim.mouse.down(); await tim.mouse.move(st.x + 100, st.y + 170, { steps: 5 }); await tim.mouse.up();
+await shot(tim, 'profilbillede-udsnit');
+await tim.click('[data-act=crop-save]');
 await tim.waitForSelector('.toast.show');
 await tim.waitForSelector('.me-btn img');
 assert.equal((await db.query(`select count(*)::int n from bk.avatars a join bk.profiles p on p.id = a.user_id where p.name = 'Tim' and a.data like 'data:image/jpeg;base64,%'`)).rows[0].n, 1, 'billedet er gemt');

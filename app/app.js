@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.10';
+const VERSION = '1.9.11';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -1171,20 +1171,67 @@ async function syncAvatars() {
     if (ui.sheetKind === 'profile') sheetProfile();
   } catch (_) { /* billeder er en ekstra ting */ }
 }
-/* Skærer billedet til et firkantet udsnit fra midten og gør det lille (192 x 192). */
-async function shrinkImage(file) {
+/* Profilbillede: man vælger selv udsnittet i en cirkel (træk for at flytte, knib eller brug skyderen for at zoome). */
+async function loadImage(file) {
   if (!file || !/^image\//.test(file.type || 'image/')) throw new AppError('Vælg et billede.');
   const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fail(new AppError('Billedet kunne ikke åbnes. Prøv et andet.')); i.src = url; });
-    const side = Math.min(img.naturalWidth, img.naturalHeight), N = 192;
-    const c = document.createElement('canvas'); c.width = N; c.height = N;
-    const g = c.getContext('2d');
-    g.fillStyle = '#fff'; g.fillRect(0, 0, N, N);
-    g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, N, N);
-    for (const q of [0.82, 0.7, 0.55]) { const d = c.toDataURL('image/jpeg', q); if (d.length <= 58000) return d; }
-    throw new AppError('Billedet er for stort. Prøv et andet.');
-  } finally { URL.revokeObjectURL(url); }
+    return await new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fail(new AppError('Billedet kunne ikke åbnes. Prøv et andet.')); i.src = url; });
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
+}
+const CROP_S = 280;   // størrelsen på udsnits-feltet i punkter
+let crop = null;
+function cropClamp() {
+  const c = crop, w = c.img.naturalWidth * c.scale, h = c.img.naturalHeight * c.scale;
+  c.x = Math.min(0, Math.max(CROP_S - w, c.x)); c.y = Math.min(0, Math.max(CROP_S - h, c.y));
+}
+function cropZoom(scale, cx = CROP_S / 2, cy = CROP_S / 2) {
+  const c = crop, s = Math.min(c.min * 5, Math.max(c.min, scale));
+  c.x = cx - (cx - c.x) * s / c.scale; c.y = cy - (cy - c.y) * s / c.scale; c.scale = s;
+  cropClamp(); cropDraw();
+  const r = $('#crop-zoom'); if (r) r.value = String(Math.round(100 * Math.log(c.scale / c.min) / Math.log(5)));
+}
+function cropDraw() {
+  const cv = $('#crop-cv'); if (!cv || !crop) return;
+  const d = window.devicePixelRatio || 1, g = cv.getContext('2d');
+  if (cv.width !== CROP_S * d) { cv.width = CROP_S * d; cv.height = CROP_S * d; }
+  g.setTransform(d, 0, 0, d, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, CROP_S, CROP_S);
+  g.drawImage(crop.img, crop.x, crop.y, crop.img.naturalWidth * crop.scale, crop.img.naturalHeight * crop.scale);
+}
+function cropData() {
+  const c = crop, N = 192, out = document.createElement('canvas'); out.width = N; out.height = N;
+  const g = out.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, N, N);
+  g.drawImage(c.img, -c.x / c.scale, -c.y / c.scale, CROP_S / c.scale, CROP_S / c.scale, 0, 0, N, N);
+  for (const q of [0.82, 0.7, 0.55]) { const d = out.toDataURL('image/jpeg', q); if (d.length <= 58000) return d; }
+  throw new AppError('Billedet er for stort. Prøv et andet.');
+}
+function sheetCrop(img) {
+  const min = CROP_S / Math.min(img.naturalWidth, img.naturalHeight);
+  crop = { img, min, scale: min, x: (CROP_S - img.naturalWidth * min) / 2, y: (CROP_S - img.naturalHeight * min) / 2 };
+  openSheet('crop', 'Vælg udsnit', `<p class="lead">Træk i billedet for at flytte det, og zoom med to fingre eller skyderen. Det, der er inden for cirklen, bliver dit profilbillede.</p>
+    <div class="crop-stage" id="crop-stage"><canvas id="crop-cv" style="width:${CROP_S}px;height:${CROP_S}px"></canvas><span class="crop-ring" aria-hidden="true"></span></div>
+    <label class="field crop-zoom"><span>Zoom</span><input type="range" id="crop-zoom" min="0" max="100" value="0" aria-label="Zoom"></label>
+    <p class="err" hidden></p>
+    <div class="btn-row"><button class="btn primary" data-act="crop-save">Brug billedet</button><button class="btn ghost" data-act="crop-cancel">Annullér</button></div>`);
+  cropDraw();
+  const stage = $('#crop-stage'), pts = new Map();
+  let last = null;
+  const pos = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  stage.addEventListener('pointerdown', (e) => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, pos(e)); last = null; e.preventDefault(); });
+  stage.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId), now = pos(e); pts.set(e.pointerId, now);
+    if (pts.size === 1) { crop.x += now[0] - prev[0]; crop.y += now[1] - prev[1]; cropClamp(); cropDraw(); }
+    else if (pts.size === 2) {
+      const [a, b] = [...pts.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (last) cropZoom(crop.scale * dist / last, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      last = dist;
+    }
+  });
+  const up = (e) => { pts.delete(e.pointerId); last = null; };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); const [x, y] = pos(e); cropZoom(crop.scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08), x, y); }, { passive: false });
+  $('#crop-zoom').addEventListener('input', (e) => cropZoom(crop.min * Math.pow(5, Number(e.target.value) / 100)));
 }
 async function saveAvatar(data) {
   await api('save_avatar', { p_data: data });
@@ -1515,6 +1562,8 @@ document.addEventListener('click', (ev) => {
     case 'stat-period': ui.statPeriod = el.dataset.p; return render();
     case 'fines-reset': ui.fq = ''; ui.fwho = ''; ui.ftype = ''; ui.fperiod = 'alt'; ui.limit = 40; return render();
     case 'avatar-del': return busy(el, () => saveAvatar(null));
+    case 'crop-save': return busy(el, async () => { try { await saveAvatar(cropData()); crop = null; toast('Profilbilledet er gemt'); } catch (e) { sheetErr(e.message); } });
+    case 'crop-cancel': crop = null; return sheetProfile();
     case 'avatar-clear': return busy(el, async () => { await api('admin_clear_avatar', { p_user: id }); delete AVATARS[id]; await syncAvatars(); toast('Billedet er fjernet'); sheetPerson(id); });
     case 'person': return sheetPerson(id);
     case 'copy': return copy(el.dataset.text || '');
@@ -1595,7 +1644,7 @@ document.addEventListener('change', (ev) => {
   if (ev.target.dataset && ev.target.dataset.avatar !== undefined && ev.target.files) {
     const f = ev.target.files[0], sec = $('#av-sec'), err = sec && $('.err', sec);
     if (err) err.hidden = true;
-    shrinkImage(f).then(saveAvatar).then(() => toast('Profilbilledet er gemt')).catch(e => { const m = e.message || 'Billedet kunne ikke gemmes.'; if (err) { err.textContent = m; err.hidden = false; } else toast(m, 'err'); });
+    loadImage(f).then(sheetCrop).catch(e => { const m = e.message || 'Billedet kunne ikke gemmes.'; if (err) { err.textContent = m; err.hidden = false; } else toast(m, 'err'); });
     return;
   }
   const k = ev.target.dataset && ev.target.dataset.pref;

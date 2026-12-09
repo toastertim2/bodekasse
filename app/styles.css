@@ -468,3 +468,9 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .add-more select { color: var(--green); font-weight: 800; }
 #av-sec { padding: 8px 0 14px; }
 .who-head { padding: 8px 0 6px; }
+/* Vælg udsnit af profilbillede */
+.crop-stage { position: relative; width: 280px; height: 280px; margin: 6px auto 4px; border-radius: 18px; overflow: hidden; touch-action: none; cursor: grab; background: #fff; user-select: none; -webkit-user-select: none; }
+.crop-stage canvas { display: block; }
+.crop-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 400px rgba(0, 20, 10, .55); border: 2.5px solid #fff; pointer-events: none; }
+.crop-zoom { max-width: 280px; margin: 10px auto 0; }
+.crop-zoom input { width: 100%; accent-color: var(--green); min-height: 44px; }
