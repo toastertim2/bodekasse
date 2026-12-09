@@ -477,7 +477,8 @@ assert.match(await kasper.textContent('.sheet .cmt'), /Kasper.*Klassisk Anders/s
 await kasper.click('.sheet [data-act=react][data-e="😂"]');
 await kasper.waitForSelector('.sheet .rx.on');
 await kasper.waitForTimeout(400);
-assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, '😂');
+const rxNow = async () => (await db.query(`select emoji from bk.reactions where active order by emoji`)).rows.map(r => r.emoji);
+assert.deepEqual(await rxNow(), ['😂']);
 await shot(kasper, 'kommentarer-ark');
 await kasper.click('.sheet .x');
 await kasper.waitForSelector('.slip .social1.on');
@@ -485,9 +486,12 @@ assert.match(await kslip.locator('.social1').textContent(), /😂\s*1.*💬\s*1/
 await kslip.scrollIntoViewIfNeeded(); await shot(kasper, 'kort-med-reaktioner');
 await kslip.locator('.social1').click(); await kasper.waitForSelector('.sheet .rx-pick');
 await kasper.click('.sheet [data-act=react][data-e="🤥"]'); await kasper.waitForTimeout(500);
-assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, '🤥', 'den lange næse kan vælges');
+assert.deepEqual(await rxNow(), ['😂', '🤥'].sort(), 'man kan give flere reaktioner, også den lange næse');
+assert.equal(await kasper.locator('.sheet .rx.on').count(), 2);
 await kasper.click('.sheet [data-act=react][data-e="🤥"]'); await kasper.waitForTimeout(500);
-assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, null, 'tryk igen fjerner reaktionen');
+assert.deepEqual(await rxNow(), ['😂'], 'tryk igen fjerner kun den reaktion');
+await kasper.click('.sheet [data-act=react][data-e="😂"]'); await kasper.waitForTimeout(500);
+assert.deepEqual(await rxNow(), []);
 await kasper.click('.sheet .x');
 await anders2.goto(`${BASE}/#boeder`); await anders2.reload(); await anders2.waitForSelector('.slip');
 await radio.locator('.slip-title').click();

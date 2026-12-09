@@ -505,9 +505,11 @@ test('kommentarer og reaktioner på bøder', async () => {
   const mine = async () => (await call(U.Kasper, 'app_state')).reactions.filter(r => r.fine_id == f).map(r => [r.user_id, r.emoji]);
   assert.deepEqual(await mine(), [[U.Anders, '😂'], [U.Mette, '🔥']]);
   await call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '👍' });
-  assert.deepEqual((await mine()).find(r => r[0] === U.Anders), [U.Anders, '👍'], 'ny reaktion erstatter den gamle');
+  assert.deepEqual((await mine()).filter(r => r[0] === U.Anders).map(r => r[1]).sort(), ['👍', '😂'].sort(), 'man kan give flere reaktioner');
+  await call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '😂' });
   await call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '👍' });
   assert.deepEqual(await mine(), [[U.Mette, '🔥']], 'samme reaktion igen fjerner den');
+  await rejects(call(U.Anders, 'react_fine', { p_fine: f, p_emoji: null }), /findes ikke/);
 });
 
 test('push: telefoner gemmes, og de rigtige får besked', async () => {
@@ -682,7 +684,7 @@ test('ret en bøde, der venter, og ny reaktion 🤥', async () => {
   await rejects(edit(U.Tim), /kan ikke rettes/);
 
   await call(U.Mette, 'react_fine', { p_fine: id, p_emoji: '🤥' });
-  assert.equal((await q(`select emoji from bk.fine_reactions where fine_id = $1 and user_id = $2`, [id, U.Mette]))[0].emoji, '🤥');
+  assert.equal((await q(`select emoji from bk.reactions where fine_id = $1 and user_id = $2 and active`, [id, U.Mette]))[0].emoji, '🤥');
   await rejects(call(U.Mette, 'react_fine', { p_fine: id, p_emoji: '🍕' }), /findes ikke/);
 });
 

@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.10.1';
+const VERSION = '1.10.2';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -1368,12 +1368,12 @@ function sheetDecide(f, ok) {
 function sheetFine(f, focus) {
   ui.sheetFine = f.id;
   const id = String(f.id), rx = RX.get(id) || [], cm = CM.get(id) || [];
-  const mine = (rx.find(r => r.user_id === me().id) || {}).emoji;
+  const mine = new Set(rx.filter(r => r.user_id === me().id).map(r => r.emoji));   // man kan give flere emojis
   const who = EMOJI.map(e => [e, rx.filter(r => r.emoji === e).map(r => nm(r.user_id))]).filter(([, l]) => l.length);
   const keep = focus === 'keep' ? ($('.sheet', sheetEl) || {}).scrollTop : null;
   openSheet('fine', f.title, `${fineCard(f, { inSheet: true })}
     <section class="sec"><h3 class="mini-h">Reaktioner</h3>
-      <div class="rx-pick" role="group" aria-label="Reagér på bøden">${EMOJI.map(e => { const c = rx.filter(r => r.emoji === e).length; return `<button class="rx big${mine === e ? ' on' : ''}" data-act="react" data-id="${esc(f.id)}" data-e="${e}" aria-pressed="${mine === e}">${e}${c ? ` <b>${c}</b>` : ''}</button>`; }).join('')}</div>
+      <div class="rx-pick" role="group" aria-label="Reagér på bøden">${EMOJI.map(e => { const c = rx.filter(r => r.emoji === e).length; return `<button class="rx big${mine.has(e) ? ' on' : ''}" data-act="react" data-id="${esc(f.id)}" data-e="${e}" aria-pressed="${mine.has(e)}">${e}${c ? ` <b>${c}</b>` : ''}</button>`; }).join('')}</div>
       ${who.length ? `<p class="small muted" style="margin-top:8px">${who.map(([e, l]) => `${e} ${esc(l.join(', '))}`).join(' · ')}</p>` : ''}</section>
     <section class="sec" id="cmts"><h3 class="mini-h">Kommentarer${cm.length ? ` (${cm.length})` : ''}</h3>
       ${cm.length ? `<div class="cmts">${cm.map(c => `<div class="cmt"><span class="av">${esc(initials(nm(c.user_id)))}</span><div class="grow"><p class="cmt-h"><b>${esc(nm(c.user_id))}</b> <span class="muted">${esc(fmtWhen(c.created_at))}</span></p><p class="cmt-b">${esc(c.body)}</p></div>${c.user_id === me().id || me().is_admin ? `<button class="linkbtn small" data-act="hide-comment" data-id="${esc(c.id)}" data-f="${esc(f.id)}">Fjern</button>` : ''}</div>`).join('')}</div>` : '<p class="muted small">Ingen kommentarer endnu.</p>'}
@@ -1388,12 +1388,11 @@ async function refreshFine(fid, focus) {
   const f = findFine(fid);
   if (f && ui.sheetKind === 'fine') sheetFine(f, focus);
 }
+/* Tryk på en emoji: giv den, eller fjern den igen. Man kan give flere forskellige. */
 function setMyReaction(fid, e) {
   const list = S.reactions || (S.reactions = []);
-  const i = list.findIndex(r => String(r.fine_id) === String(fid) && r.user_id === me().id);
-  const cur = i >= 0 ? list[i].emoji : null;
-  if (i >= 0) list.splice(i, 1);
-  if (cur !== e) list.push({ fine_id: Number(fid), user_id: me().id, emoji: e });
+  const i = list.findIndex(r => String(r.fine_id) === String(fid) && r.user_id === me().id && r.emoji === e);
+  if (i >= 0) list.splice(i, 1); else list.push({ fine_id: Number(fid), user_id: me().id, emoji: e });
   index();
 }
 function sheetEditFine(f) {
