@@ -343,6 +343,17 @@ assert.ok(ri.allVisible && ri.over <= 0, 'computer: hele Styring-menuen ses: ' +
 await dp.screenshot({ path: `${OUT}99-computer-styring.png` });
 step('Knaprækker kan swipes på telefonen og ses helt på computeren');
 
+// 14. Overblik over bødekassen på Hjem: i kassen + venter + mangler = godkendte bøder
+await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.kasse');
+const parts = await tim.$$eval('.kasse .legend b', bs => bs.map(b => Number(b.textContent.replace(/\D/g, ''))));
+const approvedSum = (await db.query(`select coalesce(sum(amount), 0)::int n from bk.fines where status = 'approved'`)).rows[0].n;
+const confirmedSum = (await db.query(`select coalesce(sum(amount), 0)::int n from bk.payments where status = 'confirmed'`)).rows[0].n;
+assert.equal(parts[0], confirmedSum, 'i kassen = bekræftede betalinger');
+assert.equal(parts.reduce((a, b) => a + b, 0), approvedSum, 'delene giver bøderne i alt: ' + parts);
+await tim.$eval('.kasse', el => el.scrollIntoView({ block: 'center' }));
+await shot(tim, 'hjem-boedekassen');
+step(`Overblik på Hjem: ${parts.join(' + ')} = ${approvedSum} kr.`);
+
 console.log('Konsolfejl:', errors.length ? errors : 'ingen');
 await browser.close();
 await db.end();

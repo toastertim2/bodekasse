@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -348,13 +348,38 @@ function viewHome() {
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
   const myPays = S.payments.filter(x => x.user_id === me().id);
-  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${todos.join('')}${tips.join('')}
+  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${todos.join('')}${boxOverview()}${tips.join('')}
     <section class="sec"><div class="sec-h"><h2>Mine bøder</h2>${mine.length > 4 ? '<a href="#boeder" data-act="filter-link" data-f="mig">Se alle</a>' : ''}</div>
       ${mine.length ? `<div class="list">${mine.slice(0, 4).map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Du har ingen bøder. Endnu.</p>'}</section>
     ${myProps.length ? `<section class="sec"><div class="sec-h"><h2>Bøder jeg har givet</h2>${myProps.length > 3 ? '<a href="#boeder" data-act="filter-link" data-f="fra-mig">Se alle</a>' : ''}</div>
       <div class="list">${myProps.slice(0, 3).map(f => fineCard(f)).join('')}</div></section>` : ''}
     ${myPays.length ? `<section class="sec"><div class="sec-h"><h2>Mine betalinger</h2></div><div class="rows">${myPays.slice(0, 8).map(x => payRow(x, true)).join('')}</div></section>` : ''}
     <p class="foot-note">${APP_NAME} ${VERSION}</p>`;
+}
+/* Overblik over hele bødekassen: bøder i alt = i kassen + venter på kassereren + mangler. */
+function boxOverview() {
+  const sum = (f) => S.people.reduce((t, p) => t + f(p), 0);
+  const fined = sum(p => p.fined || 0);
+  const inBox = sum(p => p.paid || 0);
+  const waiting = sum(p => Math.min(p.reported || 0, Math.max(0, p.balance || 0)));
+  const missing = sum(p => Math.max(0, (p.balance || 0) - (p.reported || 0)));
+  const pending = S.fines.filter(f => f.status === 'pending');
+  const pendingSum = pending.reduce((t, f) => t + f.amount, 0);
+  const base = Math.max(fined, inBox + waiting + missing, 1);
+  const pct = (v) => (100 * v / base).toFixed(2);
+  return `<section class="sec"><div class="sec-h"><h2>Bødekassen</h2><a href="#saldo">Se alles saldo</a></div>
+    <div class="kasse">
+      <p class="lbl">I kassen</p>
+      <p class="big">${kr(inBox)}</p>
+      <p class="sub">${fined ? `af ${kr(fined)} i godkendte bøder` : 'Ingen godkendte bøder endnu'}</p>
+      <div class="bar" role="img" aria-label="${esc(`${kr(inBox)} i kassen, ${kr(waiting)} venter på kassereren, ${kr(missing)} mangler`)}"><i class="b-paid" style="width:${pct(inBox)}%"></i><i class="b-wait" style="width:${pct(waiting)}%"></i></div>
+      <ul class="legend">
+        <li><i class="b-paid"></i><span>I kassen</span><b class="num">${kr(inBox)}</b></li>
+        ${waiting ? `<li><i class="b-wait"></i><span>Venter på kassereren</span><b class="num">${kr(waiting)}</b></li>` : ''}
+        <li><i class="b-miss"></i><span>Mangler at blive betalt</span><b class="num owe">${kr(missing)}</b></li>
+      </ul>
+      ${pending.length ? `<p class="small muted" style="margin-top:10px">Desuden venter ${plural(pending.length, 'forslag', 'forslag')} (${kr(pendingSum)}) på bøderådet.</p>` : ''}
+    </div></section>`;
 }
 const PAY_STATUS = {
   reported: ['Venter på kassereren', 'amber'], confirmed: ['Modtaget', 'teal'], rejected: ['Ikke modtaget', 'red'],
