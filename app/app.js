@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.7.1';
+const VERSION = '1.8.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -11,7 +11,7 @@ const appEl = $('#app'), sheetEl = $('#sheet'), toastEl = $('#toast');
 const coll = new Intl.Collator('da', { sensitivity: 'base', numeric: true });
 
 let sb = null, session = null, S = null, loading = false, reloadQueued = false, dirty = false, lastLoad = 0;
-let P = new Map(), A = new Map();
+let P = new Map(), A = new Map(), O = new Map(), CM = new Map(), RX = new Map();
 const ui = {
   tab: 'hjem', sub: '', filter: 'alle', limit: 40, saldoArea: 'alle', give: null, giveDone: null,
   auth: 'login', invite: '', signupAreas: null, pwAsked: false, sheetKind: ''
@@ -89,6 +89,9 @@ function withTimeout(promise, ms) {
 function index() {
   P = new Map(S.people.map(p => [p.id, p]));
   A = new Map((S.areas || []).map(a => [String(a.id), a]));
+  O = new Map((S.objections || []).map(o => [String(o.fine_id), o]));
+  const group = (list) => { const m = new Map(); for (const x of list || []) { const k = String(x.fine_id); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
+  CM = group(S.comments); RX = group(S.reactions);
   S.people.sort((a, b) => coll.compare(a.name, b.name));
   S.fine_types.sort((a, b) => (a.sort - b.sort) || coll.compare(a.title, b.title));
 }
@@ -127,6 +130,7 @@ const hasRoles = () => me().can_council || me().can_cash || me().is_admin;
 function fineState(f) {
   if (f.status === 'pending') return { key: 'pending', stamp: 'Afventer', text: '' };
   if (f.status === 'approved') {
+    if (objPending(f)) return { key: 'objection', stamp: 'Indsigelse', text: '' };
     const paid = f.paid_amount || 0;
     if (paid >= f.amount) return { key: 'paid', stamp: 'Betalt', text: '' };
     if (paid > 0) return { key: 'partial', stamp: 'Godkendt', text: `${kr(paid)} af ${kr(f.amount)} betalt` };
@@ -145,11 +149,27 @@ const removedNew = () => {
   const seen = me().removed_seen_at ? Date.parse(me().removed_seen_at) : 0;
   return S.fines.filter(f => isDeleted(f) && f.decided_by !== me().id && Date.parse(f.decided_at) > seen);
 };
+/* Indsigelser: én pr. bøde. Mens den venter, skal bøden ikke betales og tæller ikke i sen betaling. */
+const objOf = (f) => O.get(String(f.id));
+const objPending = (f) => { const o = objOf(f); return o && o.status === 'pending' && f.status === 'approved' ? o : null; };
+const canObject = (f) => f.recipient_id === me().id && f.status === 'approved' && !objOf(f);
+const canJudge = (f) => me().can_council && !!objPending(f) && f.recipient_id !== me().id && f.proposer_id !== me().id;
+const toJudge = () => S.fines.filter(canJudge);
+const DOUBLE_MAX = 20000;
+/* Det, man selv mangler at betale, minus det man har meldt betalt og bøder med en indsigelse, der venter. */
+function myFrozen() {
+  return S.fines.filter(f => f.recipient_id === me().id && objPending(f))
+    .reduce((t, f) => t + Math.max(0, f.amount - (f.paid_amount || 0)), 0);
+}
+function myOpen() { const p = mePerson(); return Math.max(0, (p.balance || 0) - (p.reported || 0) - myFrozen()); }
+const EMOJI = ['😂', '👍', '👎', '🔥', '😮', '🤡'];
 function calcLine(f) {
   const std = f.base_amount * f.quantity;
   const parts = [];
   if (f.quantity > 1) parts.push(`${f.quantity} × ${kr(f.base_amount)}`);
-  if (f.amount !== std) parts.push(`beløb rettet fra ${kr(std)}`);
+  const o = objOf(f), lost = o && o.status === 'rejected';
+  if ((lost ? o.old_amount : f.amount) !== std) parts.push(`beløb rettet fra ${kr(std)}`);
+  if (lost) parts.push('dobbelt efter afvist indsigelse');
   return parts.join(' · ');
 }
 
@@ -207,7 +227,7 @@ function header() {
 function tabbar() {
   const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Brugere']];
   if (hasRoles()) items.push(['styring', 'Styring']);
-  const badge = toDecide().length + toConfirm().length + removedNew().length;
+  const badge = toDecide().length + toJudge().length + toConfirm().length + removedNew().length;
   return `<nav class="tabs" aria-label="Menu"><div class="tabs-in">${items.map(([k, l]) =>
     `<a class="tab${ui.tab === k ? ' on' : ''}" href="#${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span>${k === 'styring' && badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('')}</div></nav>`;
 }
@@ -327,12 +347,13 @@ async function doLogin(form) {
 
 /* ---------- Hjem ---------- */
 function viewHome() {
-  const p = mePerson(), bal = p.balance || 0, waiting = p.reported || 0, toPay = Math.max(0, bal - waiting);
+  const p = mePerson(), bal = p.balance || 0, waiting = p.reported || 0, frozen = myFrozen(), toPay = myOpen();
   let slip;
   if (bal > 0) {
     slip = `<section class="balance ticket-cut"><p class="lbl">Du skylder</p><p class="big">${kr(bal)}</p>
       <p class="sub">Bøder i alt ${kr(p.fined)} · Betalt ${kr(p.paid)}</p>
       ${waiting ? `<span class="wait">${kr(waiting)} venter på kassereren</span>` : ''}
+      ${frozen ? `<span class="wait">${kr(frozen)} venter på din indsigelse</span>` : ''}
       ${toPay > 0 ? `<div><button class="btn dark" data-act="pay">Betal ${kr(toPay)}</button></div>` : ''}</section>`;
   } else {
     slip = `<section class="balance zero ticket-cut"><p class="lbl">${bal < 0 ? 'Du har penge til gode' : 'Du skylder ingenting'}</p>
@@ -342,6 +363,8 @@ function viewHome() {
   const todos = [];
   const nd = toDecide().length, nc = toConfirm().length;
   if (nd) todos.push(`<a class="todo" href="#styring-raad"><span class="n">${nd}</span><span class="grow">${nd === 1 ? 'forslag venter' : 'forslag venter'} på bøderådet</span><span class="arrow">›</span></a>`);
+  const nj = toJudge().length;
+  if (nj) todos.push(`<a class="todo" href="#styring-raad"><span class="n">${nj}</span><span class="grow">${nj === 1 ? 'indsigelse venter' : 'indsigelser venter'} på bøderådet</span><span class="arrow">›</span></a>`);
   const nr = removedNew().length;
   if (nr) todos.push(`<a class="todo alert" href="#styring-fjernet"><span class="n">${nr}</span><span class="grow">${nr === 1 ? 'bøde er' : 'bøder er'} slettet af en anden end den, der gav ${nr === 1 ? 'den' : 'dem'}</span><span class="arrow">›</span></a>`);
   if (nc) todos.push(`<a class="todo" href="#styring-kasse"><span class="n">${nc}</span><span class="grow">${nc === 1 ? 'betaling skal' : 'betalinger skal'} bekræftes</span><span class="arrow">›</span></a>`);
@@ -359,13 +382,25 @@ function viewHome() {
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
   const myPays = S.payments.filter(x => x.user_id === me().id);
-  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${todos.join('')}${boxOverview()}${tips.join('')}
+  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todos.join('')}${boxOverview()}${tips.join('')}
     <section class="sec"><div class="sec-h"><h2>Mine bøder</h2>${mine.length > 4 ? '<a href="#boeder" data-act="filter-link" data-f="mig">Se alle</a>' : ''}</div>
       ${mine.length ? `<div class="list">${mine.slice(0, 4).map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Du har ingen bøder. Endnu.</p>'}</section>
     ${myProps.length ? `<section class="sec"><div class="sec-h"><h2>Bøder jeg har givet</h2>${myProps.length > 3 ? '<a href="#boeder" data-act="filter-link" data-f="fra-mig">Se alle</a>' : ''}</div>
       <div class="list">${myProps.slice(0, 3).map(f => fineCard(f)).join('')}</div></section>` : ''}
     ${myPays.length ? `<section class="sec"><div class="sec-h"><h2>Mine betalinger</h2></div><div class="rows">${myPays.slice(0, 8).map(x => payRow(x, true)).join('')}</div></section>` : ''}
     <p class="foot-note">${APP_NAME} ${VERSION}</p>`;
+}
+/* Påmindelse dagen før d. 1., når man skylder og bøden for sen betaling er slået til. */
+function lateReminder() {
+  const s = S.settings;
+  if (!s.late_fee_enabled || !S.today) return '';
+  const d = dateOnly(S.today); d.setDate(d.getDate() + 1);
+  if (d.getDate() !== 1) return '';
+  const open = myOpen();
+  if (!open) return '';
+  const t = S.fine_types.find(x => String(x.id) === String(s.late_fee_type_id));
+  return `<div class="tip warn remind"><h3>Husk at betale i dag</h3><p>I morgen d. 1. får alle, der skylder penge, bøden "${esc(t ? t.title : 'For sen betaling')}"${t ? ` (${kr(t.amount)})` : ''}. Du skylder ${kr(open)} lige nu. Betal i dag og tryk "Jeg har betalt", så slipper du.</p>
+    <button class="btn primary sm" data-act="pay">Betal ${kr(open)}</button></div>`;
 }
 /* Overblik over hele bødekassen: bøder i alt = i kassen + venter på kassereren + mangler. */
 function boxOverview() {
@@ -410,7 +445,7 @@ function payRow(x, own) {
 /* ---------- Bødekort ---------- */
 /* "Betal alle dine bøder" øverst under Bøder, når man skylder noget. */
 function payAllBar() {
-  const p = mePerson(), open = Math.max(0, (p.balance || 0) - (p.reported || 0));
+  const open = myOpen();
   if (!open) return '';
   const n = S.fines.filter(f => fineToPay(f) > 0).length;
   return `<div class="payall"><span class="grow"><b>Du skylder ${kr(open)}</b>${n ? `<span class="small">${n === 1 ? 'på 1 bøde' : `fordelt på ${n} bøder`}</span>` : ''}</span>
@@ -418,21 +453,48 @@ function payAllBar() {
 }
 /* Hvad man selv mangler at betale på en godkendt bøde (højst det, man ikke allerede har meldt betalt). */
 function fineToPay(f) {
-  if (f.recipient_id !== me().id || f.status !== 'approved') return 0;
-  const rest = f.amount - (f.paid_amount || 0), p = mePerson();
-  const open = Math.max(0, (p.balance || 0) - (p.reported || 0));
-  return Math.max(0, Math.min(rest, open));
+  if (f.recipient_id !== me().id || f.status !== 'approved' || objPending(f)) return 0;
+  const rest = f.amount - (f.paid_amount || 0);
+  return Math.max(0, Math.min(rest, myOpen()));
+}
+/* Indsigelsen på en bøde: hvem, hvorfor og hvordan den blev afgjort. */
+function objBlock(f) {
+  const o = objOf(f);
+  if (!o) return '';
+  const who = esc(nm(o.user_id));
+  if (o.status === 'pending' && f.status === 'approved') {
+    const giver = me().can_council && f.proposer_id === me().id && f.recipient_id !== me().id;
+    return `<div class="obj"><p><b>Indsigelse</b> fra ${who} · ${esc(fmtWhen(o.created_at))}</p><p class="obj-r">${esc(o.reason)}</p>
+      <p class="small">Venter på bøderådet. Får ${o.user_id === me().id ? 'du' : who} ikke medhold, bliver bøden ${kr(Math.min(f.amount * 2, DOUBLE_MAX))}${giver ? ' Du gav bøden, så en anden fra bøderådet skal afgøre den.' : ''}</p></div>`;
+  }
+  if (o.status === 'rejected') return `<div class="obj lost"><p><b>Indsigelse afvist</b> af ${esc(nm(o.decided_by))} ${esc(fmtWhen(o.decided_at))}</p><p class="obj-r">${who}: ${esc(o.reason)}</p>
+    <p class="small">Svar: ${esc(o.decision_note)}<br>Bøden blev fordoblet fra ${kr(o.old_amount)} til ${kr(f.amount)}</p></div>`;
+  if (o.status === 'accepted') return `<div class="obj won"><p><b>Indsigelse godkendt</b> af ${esc(nm(o.decided_by))} ${esc(fmtWhen(o.decided_at))}</p><p class="obj-r">${who}: ${esc(o.reason)}</p></div>`;
+  if (o.status === 'withdrawn') return `<p class="slip-note">${who} gjorde indsigelse, men trak den tilbage.</p>`;
+  return '';
+}
+/* Reaktioner og kommentarer nederst på bødekortet. */
+function socialBar(f) {
+  const id = String(f.id), rx = RX.get(id) || [], n = (CM.get(id) || []).length;
+  const mine = (rx.find(r => r.user_id === me().id) || {}).emoji;
+  const counts = EMOJI.map(e => [e, rx.filter(r => r.emoji === e).length]).filter(([, c]) => c);
+  return `<div class="social">${counts.map(([e, c]) => `<button class="rx${mine === e ? ' on' : ''}" data-act="react" data-id="${esc(f.id)}" data-e="${e}" aria-pressed="${mine === e}" aria-label="${e} ${c}">${e} <b>${c}</b></button>`).join('')}
+    <button class="rx add" data-act="open-fine" data-id="${esc(f.id)}" aria-label="Reagér på bøden">${counts.length ? '+' : '😀 Reagér'}</button>
+    <button class="rx cm" data-act="open-fine" data-id="${esc(f.id)}" data-focus="comment" aria-label="${n ? plural(n, 'kommentar', 'kommentarer') : 'Skriv en kommentar'}">💬 ${n ? `<b>${n}</b>` : 'Kommentér'}</button></div>`;
 }
 function fineCard(f, opts = {}) {
   const st = fineState(f), calc = calcLine(f), self = f.recipient_id === f.proposer_id, auto = !f.proposer_id;
-  const actions = [];
+  const actions = [], op = objPending(f);
   if (opts.actions === false) { /* ingen knapper */ } else {
   if (f.status === 'pending' && f.proposer_id === me().id) actions.push(`<button class="btn ghost sm" data-act="withdraw-fine" data-id="${esc(f.id)}">Træk tilbage</button>`);
   if (canDecide(f)) {
     if (f.recipient_id !== me().id) actions.unshift(`<button class="btn danger sm" data-act="decide" data-id="${esc(f.id)}" data-ok="0">Afvis</button>`);
     actions.unshift(`<button class="btn ok sm" data-act="decide" data-id="${esc(f.id)}" data-ok="1">Godkend</button>`);
   }
-  if (canAnnul(f)) actions.push(`<button class="linkbtn" data-act="annul" data-id="${esc(f.id)}">Annullér bøden</button>`);
+  if (canJudge(f)) actions.unshift(`<button class="btn ok sm" data-act="judge" data-id="${esc(f.id)}" data-ok="1">Giv medhold</button>`, `<button class="btn danger sm" data-act="judge" data-id="${esc(f.id)}" data-ok="0">Afvis indsigelse</button>`);
+  if (canAnnul(f) && !canJudge(f)) actions.push(`<button class="linkbtn" data-act="annul" data-id="${esc(f.id)}">Annullér bøden</button>`);
+  if (canObject(f)) actions.push(`<button class="linkbtn" data-act="object" data-id="${esc(f.id)}">Gør indsigelse</button>`);
+  if (op && op.user_id === me().id) actions.push(`<button class="linkbtn" data-act="withdraw-obj" data-id="${esc(f.id)}">Træk indsigelsen tilbage</button>`);
   }
   const payRest = opts.actions === false ? 0 : fineToPay(f);
   if (payRest) actions.unshift(`<button class="btn primary sm" data-act="pay-fine" data-id="${esc(f.id)}">Betal ${kr(payRest)}</button>`);
@@ -447,14 +509,17 @@ function fineCard(f, opts = {}) {
   const given = `${from ? from + ' · ' : ''}${from ? 'givet' : 'Givet'} ${esc(fmtWhen(f.created_at))}`;
   const happened = f.happened_on && f.created_at && f.happened_on !== localISO(new Date(f.created_at)) ? ` · skete ${esc(fmtDate(f.happened_on))}` : '';
   const search = lc([nm(f.recipient_id), auto ? 'automatisk' : nm(f.proposer_id), f.title, f.reason].join(' '));
-  return `<article class="slip st-${st.key}${payRest ? ' tap' : ''}" data-s="${esc(search)}"${payRest ? ` data-act="pay-fine" data-id="${esc(f.id)}"` : ''}>
+  const tap = !opts.inSheet && opts.actions !== false;
+  return `<article class="slip st-${st.key}${tap ? ' tap' : ''}" data-s="${esc(search)}"${tap ? ` data-act="open-fine" data-id="${esc(f.id)}"` : ''}>
     <div class="slip-top"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">${self ? 'gav sig selv' : 'fik'}</span></div><div class="slip-amt">${kr(f.amount)}</div></div>
     <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}
     ${f.reason ? `<p class="slip-reason">${esc(f.reason)}</p>` : ''}
     <div class="slip-meta"><span>${given}${happened}</span><span class="stamp ${st.key}">${st.stamp}</span></div>
     ${st.text || decided ? `<p class="slip-note">${[decided, esc(st.text)].filter(Boolean).join(' · ')}${f.decision_note ? `<br>Note: ${esc(f.decision_note)}` : ''}</p>` : ''}
     ${st.key === 'partial' ? `<div class="progress" aria-hidden="true"><i style="width:${pct}%"></i></div>` : ''}
-    ${actions.length ? `<div class="btn-row">${actions.join('')}</div>` : ''}</article>`;
+    ${objBlock(f)}
+    ${actions.length ? `<div class="btn-row">${actions.join('')}</div>` : ''}
+    ${tap ? socialBar(f) : ''}</article>`;
 }
 
 /* ---------- Giv bøde ---------- */
@@ -533,14 +598,15 @@ async function submitGive() {
 }
 
 /* ---------- Bøder ---------- */
-const FILTERS = [['alle', 'Alle'], ['afventer', 'Afventer'], ['ubetalt', 'Ikke betalt'], ['betalt', 'Betalt'], ['mig', 'Til mig'], ['fra-mig', 'Fra mig'], ['afvist', 'Afvist']];
+const FILTERS = [['alle', 'Alle'], ['afventer', 'Afventer'], ['ubetalt', 'Ikke betalt'], ['betalt', 'Betalt'], ['mig', 'Til mig'], ['fra-mig', 'Fra mig'], ['indsigelse', 'Indsigelser'], ['afvist', 'Afvist']];
 function filterFines(key) {
   const id = me().id;
   return S.fines.filter(f => {
     const st = fineState(f).key;
     switch (key) {
       case 'afventer': return st === 'pending';
-      case 'ubetalt': return st === 'approved' || st === 'partial';
+      case 'ubetalt': return st === 'approved' || st === 'partial' || st === 'objection';
+      case 'indsigelse': return !!objOf(f) && objOf(f).status !== 'withdrawn';
       case 'betalt': return st === 'paid';
       case 'mig': return f.recipient_id === id;
       case 'fra-mig': return f.proposer_id === id;
@@ -551,9 +617,9 @@ function filterFines(key) {
 }
 function viewFines() {
   const list = filterFines(ui.filter);
-  const counts = { afventer: filterFines('afventer').length };
+  const counts = { afventer: filterFines('afventer').length, indsigelse: S.fines.filter(objPending).length };
   return `<h1 class="page-title">Bøder</h1><p class="lead">Alle bøder, også dem der venter på bøderådet.</p>${payAllBar()}
-    <div class="chips" role="tablist">${FILTERS.map(([k, l]) => `<button class="chip${ui.filter === k ? ' on' : ''}" data-act="filter" data-f="${k}">${l}${k === 'afventer' && counts.afventer ? ` <span class="n">${counts.afventer}</span>` : ''}</button>`).join('')}</div>
+    <div class="chips" role="tablist">${FILTERS.filter(([k]) => k !== 'indsigelse' || (S.objections || []).length || ui.filter === k).map(([k, l]) => `<button class="chip${ui.filter === k ? ' on' : ''}" data-act="filter" data-f="${k}">${l}${counts[k] ? ` <span class="n">${counts[k]}</span>` : ''}</button>`).join('')}</div>
     <input class="inp search" type="search" placeholder="Søg navn, bøde eller tekst" data-filter="#fine-list" aria-label="Søg i bøderne">
     ${list.length ? `<div class="list" id="fine-list">${list.slice(0, ui.limit).map(f => fineCard(f)).join('')}</div>
       ${list.length > ui.limit ? `<div class="btn-row"><button class="btn ghost block" data-act="more">Vis flere (${list.length - ui.limit} til)</button></div>` : ''}`
@@ -581,9 +647,11 @@ function viewSaldo() {
 /* ---------- Styring ---------- */
 function adminSubs() {
   const subs = [];
-  if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length]);
+  if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length + toJudge().length]);
   if (me().can_cash) subs.push(['kasse', 'Kasse', toConfirm().length]);
-  if (me().is_admin) subs.push(['brugere', 'Invitér og roller'], ['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder', removedNew().length], ['regneark', 'Regneark'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
+  if (me().is_admin) subs.push(['brugere', 'Invitér og roller']);
+  if (me().can_council) subs.push(['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder', removedNew().length]);
+  if (me().is_admin) subs.push(['regneark', 'Regneark'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
   return subs;
 }
 function viewAdmin() {
@@ -597,7 +665,9 @@ function viewCouncil() {
   const pending = S.fines.filter(f => f.status === 'pending').slice().reverse();
   const recent = S.fines.filter(f => f.status !== 'pending' && f.decided_at && f.status !== 'withdrawn')
     .sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).slice(0, 10);
+  const objs = S.fines.filter(objPending).sort((a, b) => String(objOf(a).created_at).localeCompare(String(objOf(b).created_at)));
   return `<h1 class="page-title">Bøderådet</h1><p class="lead">Én godkendelse er nok, og du kan rette beløbet, når du godkender. Du må også godkende bøder til dig selv, men ikke afvise dem eller sætte beløbet ned. Når du afviser, skriver du kort hvorfor.</p>
+    ${objs.length ? `<section class="sec"><div class="sec-h"><h2>Indsigelser (${objs.length})</h2></div><p class="small muted" style="margin:-4px 0 10px">Giver du medhold, bliver bøden slettet. Afviser du indsigelsen, bliver bøden dobbelt så dyr. Den, der gav bøden, kan ikke afgøre indsigelsen.</p><div class="list">${objs.map(f => fineCard(f)).join('')}</div></section>` : ''}
     <section class="sec"><div class="sec-h"><h2>Venter (${pending.length})</h2></div>${pending.length ? `<div class="list">${pending.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen forslag venter. Godt arbejde.</p>'}</section>
     ${recent.length ? `<section class="sec"><div class="sec-h"><h2>Senest behandlet</h2></div><div class="list">${recent.map(f => fineCard(f)).join('')}</div></section>` : ''}`;
 }
@@ -638,7 +708,7 @@ function viewTypes() {
   const act = S.fine_types.filter(t => t.active), arc = S.fine_types.filter(t => !t.active);
   const ex = act.filter(t => t.is_example).length;
   return `<h1 class="page-title">Bødelisten</h1><p class="lead">${act.length} bøder. Ændringer gælder kun nye bøder; gamle bøder beholder navn og beløb.</p>
-    ${ex ? `<div class="banner">${ex} bøder er eksempler. Fjern dem, når jeres egen liste er på plads.<br><button class="btn ghost sm" data-act="remove-examples">Fjern eksemplerne</button></div>` : ''}
+    ${ex && me().is_admin ? `<div class="banner">${ex} bøder er eksempler. Fjern dem, når jeres egen liste er på plads.<br><button class="btn ghost sm" data-act="remove-examples">Fjern eksemplerne</button></div>` : ''}
     <button class="btn primary block" data-act="edit-type">Tilføj en bøde</button>
     <input class="inp search" type="search" placeholder="Søg i bødelisten" data-filter="#type-list" style="margin-top:14px" aria-label="Søg i bødelisten">
     <div class="rows" id="type-list">${act.map(typeRow).join('')}</div>
@@ -783,7 +853,7 @@ function viewLog() {
 /* ---------- Ark (dialoger) ---------- */
 let lastFocus = null;
 function openSheet(kind, title, body) {
-  lastFocus = document.activeElement;
+  if (!sheetEl.contains(document.activeElement)) lastFocus = document.activeElement;
   ui.sheetKind = kind;
   sheetEl.innerHTML = `<div class="sheet-bg" data-act="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2><button class="x" data-act="close-sheet" aria-label="Luk">×</button></div><div class="sheet-body">${body}</div></div>`;
@@ -802,8 +872,8 @@ function closeSheet(silent) {
 const sheetErr = (msg) => { const el = $('.sheet .err', sheetEl); if (el) { el.textContent = msg; el.hidden = !msg; } else toast(msg, 'err'); };
 
 function sheetPay(f) {
-  const p = mePerson(), s = S.settings;
-  const open = Math.max(0, (p.balance || 0) - (p.reported || 0));
+  const s = S.settings;
+  const open = myOpen();
   const amount = f ? fineToPay(f) : open;
   const msgAll = `${s.pay_note || 'Bøde'} – ${me().name}`;
   const msgText = f ? `${msgAll} – ${f.title}` : msgAll;
@@ -832,6 +902,52 @@ function sheetDecide(f, ok) {
       <label class="field"><span>${ok ? 'Note (valgfri)' : 'Hvorfor afviser du?'}</span><textarea class="inp" name="note" maxlength="300" placeholder="${ok ? 'Fx: Tredje gang i denne måned' : 'Fx: Mødet var aflyst'}"></textarea>${ok ? '' : '<small>Kan ses af alle på bøden og i administratorens oversigt over fjernede bøder.</small>'}</label>
       <p class="err" hidden></p>
       <button class="btn ${ok ? 'ok' : 'danger'} block" type="submit">${ok ? 'Godkend' : 'Afvis'}</button></form>`);
+}
+/* Bøden i stort: knapper, reaktioner og kommentarer. */
+function sheetFine(f, focus) {
+  const id = String(f.id), rx = RX.get(id) || [], cm = CM.get(id) || [];
+  const mine = (rx.find(r => r.user_id === me().id) || {}).emoji;
+  const who = EMOJI.map(e => [e, rx.filter(r => r.emoji === e).map(r => nm(r.user_id))]).filter(([, l]) => l.length);
+  const keep = focus === 'keep' ? ($('.sheet', sheetEl) || {}).scrollTop : null;
+  openSheet('fine', f.title, `${fineCard(f, { inSheet: true })}
+    <section class="sec"><h3 class="mini-h">Reaktioner</h3>
+      <div class="rx-pick" role="group" aria-label="Reagér på bøden">${EMOJI.map(e => { const c = rx.filter(r => r.emoji === e).length; return `<button class="rx big${mine === e ? ' on' : ''}" data-act="react" data-id="${esc(f.id)}" data-e="${e}" aria-pressed="${mine === e}">${e}${c ? ` <b>${c}</b>` : ''}</button>`; }).join('')}</div>
+      ${who.length ? `<p class="small muted" style="margin-top:8px">${who.map(([e, l]) => `${e} ${esc(l.join(', '))}`).join(' · ')}</p>` : ''}</section>
+    <section class="sec" id="cmts"><h3 class="mini-h">Kommentarer${cm.length ? ` (${cm.length})` : ''}</h3>
+      ${cm.length ? `<div class="cmts">${cm.map(c => `<div class="cmt"><span class="av">${esc(initials(nm(c.user_id)))}</span><div class="grow"><p class="cmt-h"><b>${esc(nm(c.user_id))}</b> <span class="muted">${esc(fmtWhen(c.created_at))}</span></p><p class="cmt-b">${esc(c.body)}</p></div>${c.user_id === me().id || me().is_admin ? `<button class="linkbtn small" data-act="hide-comment" data-id="${esc(c.id)}" data-f="${esc(f.id)}">Fjern</button>` : ''}</div>`).join('')}</div>` : '<p class="muted small">Ingen kommentarer endnu.</p>'}
+      <form data-form="comment" data-id="${esc(f.id)}" class="cmt-form" novalidate><textarea class="inp" name="body" maxlength="500" rows="2" placeholder="Skriv en kommentar" aria-label="Skriv en kommentar"></textarea><p class="err" hidden></p><button class="btn primary" type="submit">Send</button></form></section>`);
+  const box = $('.sheet', sheetEl);
+  if (keep != null && box) box.scrollTop = keep;
+  if (focus === 'comment' || focus === 'end') { const c = $('#cmts', sheetEl); if (c) c.scrollIntoView({ block: focus === 'end' ? 'end' : 'start' }); }
+}
+async function refreshFine(fid, focus) {
+  while (loading) await new Promise(r => setTimeout(r, 80));
+  await load({ quiet: true });
+  const f = findFine(fid);
+  if (f && ui.sheetKind === 'fine') sheetFine(f, focus);
+}
+function setMyReaction(fid, e) {
+  const list = S.reactions || (S.reactions = []);
+  const i = list.findIndex(r => String(r.fine_id) === String(fid) && r.user_id === me().id);
+  const cur = i >= 0 ? list[i].emoji : null;
+  if (i >= 0) list.splice(i, 1);
+  if (cur !== e) list.push({ fine_id: Number(fid), user_id: me().id, emoji: e });
+  index();
+}
+function sheetObject(f) {
+  const giver = f.proposer_id && f.proposer_id !== f.recipient_id ? nm(f.proposer_id) : '';
+  openSheet('object', 'Gør indsigelse', `${fineCard(f, { actions: false })}
+    <p class="lead" style="margin-top:14px">Mener du, at bøden er forkert? Skriv hvorfor. Bøderådet afgør det${giver ? `, men ikke ${esc(giver)}, som gav bøden` : ''}. Mens de kigger på den, skal du ikke betale den, og den tæller ikke med i bøden for sen betaling.</p>
+    <div class="tip warn"><h3>Taber du, bliver bøden dobbelt</h3><p>Får du medhold, bliver bøden slettet. Får du ikke medhold, skal du betale <b>${kr(Math.min(f.amount * 2, DOUBLE_MAX))}</b> i stedet for ${kr(f.amount)}. Du kan kun gøre indsigelse én gang.</p></div>
+    <form data-form="object" data-id="${esc(f.id)}" novalidate><label class="field"><span>Hvorfor er bøden forkert?</span><textarea class="inp" name="reason" maxlength="500" placeholder="Fx: Jeg havde fri den dag"></textarea></label>
+      <p class="err" hidden></p><button class="btn primary block" type="submit">Send indsigelse</button></form>`);
+}
+function sheetJudge(f, ok) {
+  const o = objOf(f);
+  openSheet('judge', ok ? 'Giv medhold' : 'Afvis indsigelsen', `${fineCard(f, { actions: false })}
+    <p class="lead" style="margin-top:14px">${ok ? `Bøden bliver slettet. Har ${esc(nm(o.user_id))} betalt noget af den, bliver det til penge til gode.` : `Bøden bliver dobbelt så dyr: <b>${kr(Math.min(f.amount * 2, DOUBLE_MAX))}</b> i stedet for ${kr(f.amount)}.`}</p>
+    <form data-form="judge" data-id="${esc(f.id)}" data-ok="${ok ? 1 : 0}" novalidate><label class="field"><span>Hvorfor?</span><textarea class="inp" name="note" maxlength="300" placeholder="${ok ? 'Fx: Det passer, han havde fri' : 'Fx: Radioen lå i skabet'}"></textarea><small>${esc(nm(o.user_id))} og alle andre kan se svaret på bøden.</small></label>
+      <p class="err" hidden></p><button class="btn ${ok ? 'ok' : 'danger'} block" type="submit">${ok ? 'Giv medhold og slet bøden' : 'Afvis og fordobl bøden'}</button></form>`);
 }
 function sheetAnnul(f) {
   openSheet('annul', 'Annullér bøden', `<p class="lead">Brug det, hvis bøden var en fejl. Den tæller så ikke længere med, og betalte penge bliver til penge til gode.</p>
@@ -905,8 +1021,8 @@ function sheetType(id) {
     <label class="field"><span>Placering i listen</span><input class="inp" name="sort" inputmode="numeric" value="${esc(t ? t.sort : 100)}"><small>Lavere tal står øverst. Ellers sorteres efter navn.</small></label>
     <p class="err" hidden></p><button class="btn primary block" type="submit">Gem</button></form>
     ${t ? `<div class="btn-row">${t.active ? `<button class="btn ghost" data-act="type-active" data-id="${esc(t.id)}" data-v="0">Arkivér</button>` : `<button class="btn ghost" data-act="type-active" data-id="${esc(t.id)}" data-v="1">Genaktivér</button>`}
-      ${t.used ? '' : `<button class="btn danger" data-act="type-delete" data-id="${esc(t.id)}">Slet</button>`}</div>
-      <p class="small muted" style="margin-top:8px">${t.used ? 'Bøden er givet før, så den kan kun arkiveres, ikke slettes.' : 'Arkiverede bøder kan ikke vælges, men kan genaktiveres.'}</p>` : ''}`);
+      ${t.used || !me().is_admin ? '' : `<button class="btn danger" data-act="type-delete" data-id="${esc(t.id)}">Slet</button>`}</div>
+      <p class="small muted" style="margin-top:8px">${!me().is_admin ? 'Arkiverede bøder kan ikke vælges. Kun administratoren kan se og genaktivere dem.' : t.used ? 'Bøden er givet før, så den kan kun arkiveres, ikke slettes.' : 'Arkiverede bøder kan ikke vælges, men kan genaktiveres.'}</p>` : ''}`);
 }
 function sheetArea(id) {
   const a = id ? (S.areas || []).find(x => String(x.id) === String(id)) : null;
@@ -990,6 +1106,21 @@ document.addEventListener('click', (ev) => {
       el.parentElement.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-checked', b === el); });
       return;
     }
+    case 'open-fine': { const f = findFine(id); if (f) sheetFine(f, el.dataset.focus); return; }
+    case 'react': {
+      const f = findFine(id); if (!f) return;
+      setMyReaction(id, el.dataset.e);
+      if (ui.sheetKind === 'fine') sheetFine(f, 'keep'); else render();
+      api('react_fine', { p_fine: Number(id), p_emoji: el.dataset.e })
+        .then(() => ui.sheetKind === 'fine' ? refreshFine(id, 'keep') : load({ quiet: true }))
+        .catch(e => { toast(e.message, 'err'); load({ quiet: true }); });
+      return;
+    }
+    case 'hide-comment': return busy(el, async () => { await api('hide_comment', { p_id: Number(id) }); toast('Kommentaren er fjernet'); await refreshFine(el.dataset.f, 'keep'); });
+    case 'object': { const f = findFine(id); if (f) sheetObject(f); return; }
+    case 'withdraw-obj': return sheetConfirm('Træk indsigelsen tilbage?', 'Bøden skal så betales som normalt. Du kan ikke gøre indsigelse mod den igen.', 'do-withdraw-obj', id, '', 'Træk tilbage');
+    case 'do-withdraw-obj': return busy(el, async () => { await api('withdraw_objection', { p_id: Number(id) }); await after('Indsigelsen er trukket tilbage'); });
+    case 'judge': { const f = findFine(id); if (f && objOf(f)) sheetJudge(f, el.dataset.ok === '1'); return; }
     case 'pay-fine': { const f = S.fines.find(x => String(x.id) === String(id)); return f && fineToPay(f) ? sheetPay(f) : sheetPay(); }
     case 'filter': ui.filter = el.dataset.f; ui.limit = 40; return render();
     case 'filter-link': ui.filter = el.dataset.f; ui.limit = 40; return;
@@ -1085,6 +1216,13 @@ document.addEventListener('submit', (ev) => {
       if (ok && !(a > 0)) return fail('Skriv et beløb.');
       if (!ok && String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor bøden afvises.');
       return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' }); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
+    case 'object': if (String(d.reason || '').trim().length < 3) return fail('Skriv, hvorfor du mener, bøden er forkert.');
+      return busy(btn, async () => { await api('object_fine', { p_id: Number(id), p_reason: d.reason }); await after('Indsigelsen er sendt til bøderådet'); });
+    case 'judge': { const ok = form.dataset.ok === '1';
+      if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
+      return busy(btn, async () => { await api('decide_objection', { p_id: Number(id), p_accept: ok, p_note: d.note }); await after(ok ? 'Medhold givet. Bøden er slettet' : 'Indsigelsen er afvist. Bøden er fordoblet'); }); }
+    case 'comment': if (!String(d.body || '').trim()) return fail('Skriv en kommentar først.');
+      return busy(btn, async () => { await api('add_comment', { p_fine: Number(id), p_body: d.body }); await refreshFine(id, 'end'); });
     case 'annul': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
       return busy(btn, async () => { await api('annul_fine', { p_id: Number(id), p_note: d.note }); const ff = S.fines.find(x => String(x.id) === String(id)); await after(ff && ff.proposer_id === me().id ? 'Bøden er annulleret' : 'Bøden er slettet'); });
     case 'handle-pay': { const ok = !btn || btn.dataset.ok !== '0', a = intOf(d.amount);

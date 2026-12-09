@@ -341,3 +341,32 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .banner { padding: 12px 16px; border-radius: 16px; background: var(--amber-soft); color: var(--ink); margin-bottom: 14px; font-weight: 800; }
 .banner .btn { margin-top: 10px; }
 .foot-note { margin-top: 32px; font-size: 13px; color: var(--muted); text-align: center; }
+
+/* ---------- Indsigelse, reaktioner og kommentarer (1.8) ---------- */
+.stamp.objection { color: var(--amber); background: var(--amber-soft); }
+.obj { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--amber-soft); font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.obj p { margin: 0; }
+.obj p + p { margin-top: 4px; }
+.obj.lost { background: var(--red-soft); }
+.obj.won { background: var(--green-soft); }
+.obj-r { font-style: italic; }
+.social { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1.5px dashed var(--line); }
+.rx { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 4px 11px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font: 800 14px/1 var(--font); color: var(--ink); cursor: pointer; }
+.rx b { font-weight: 900; }
+.rx.on { border-color: var(--green); background: var(--green-soft); color: var(--green); }
+.rx.add { color: var(--muted); }
+.rx.cm { margin-left: auto; color: var(--muted); }
+.rx.cm b { color: var(--ink); }
+.rx-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.rx.big { font-size: 22px; min-height: 48px; padding: 6px 14px; }
+.rx.big b { font-size: 15px; }
+.mini-h { font-size: 17px; margin: 0 0 10px; }
+.cmts { display: grid; gap: 12px; margin-bottom: 12px; }
+.cmt { display: flex; gap: 10px; align-items: flex-start; }
+.cmt .av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--green-soft); color: var(--green); font: 900 13px/1 var(--font); }
+.cmt .grow { flex: 1; min-width: 0; background: var(--card); border: 1.5px solid var(--line); border-radius: 4px 16px 16px 16px; padding: 8px 12px; }
+.cmt-h { margin: 0; font-size: 14px; }
+.cmt-b { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmt-form { display: grid; gap: 8px; }
+.cmt-form .btn { justify-self: end; }
+.remind .btn { margin-top: 10px; }

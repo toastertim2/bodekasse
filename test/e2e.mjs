@@ -174,6 +174,8 @@ await shot(anders, 'boeder-betal-alle');
 assert.match(await anders.textContent('.slip:has-text("Madspild") [data-act=pay-fine]'), /Betal 20 kr\./);
 assert.equal(await anders.locator('.slip:has-text("Mette K fik") [data-act=pay-fine]').count(), 0, 'andres bøder kan ikke betales herfra');
 await anders.click('.slip:has-text("Madspild") .slip-title');
+await anders.waitForSelector('.sheet .slip');
+await anders.click('.sheet [data-act=pay-fine]');
 await anders.waitForSelector('.paybox');
 assert.equal(await anders.inputValue('.sheet input[name=amount]'), '20');
 const paySheet = await anders.textContent('.sheet');
@@ -403,6 +405,87 @@ assert.equal(parts.reduce((a, b) => a + b, 0), approvedSum, 'delene giver bøder
 await tim.$eval('.kasse', el => el.scrollIntoView({ block: 'center' }));
 await shot(tim, 'hjem-boedekassen');
 step(`Overblik på Hjem: ${parts.join(' + ')} = ${approvedSum} kr.`);
+
+// 15. Indsigelse: Anders gør indsigelse, Mette (som gav bøden) kan ikke afgøre den, Tim afviser, og bøden bliver dobbelt
+const pid = async (name) => (await db.query('select id from bk.profiles where name = $1', [name])).rows[0].id;
+const radioType = (await db.query(`select id from bk.fine_types where title = 'Glemt radio'`)).rows[0].id;
+await db.query(`insert into bk.fines (fine_type_id, title, base_amount, quantity, amount, recipient_id, proposer_id, reason, happened_on, status, decided_by, decided_at)
+  values ($1, 'Glemt radio', 50, 1, 50, $2, $3, 'Radioen lå i bilen', current_date, 'approved', $3, now())`, [radioType, await pid('Anders B'), await pid('Mette K')]);
+await anders2.goto(`${BASE}/#boeder`); await anders2.reload(); await anders2.waitForSelector('.slip');
+const radio = anders2.locator('.slip', { hasText: 'Radioen lå i bilen' });
+await radio.locator('[data-act=object]').click();
+await anders2.waitForSelector('.sheet form[data-form=object]');
+assert.match(await anders2.textContent('.sheet'), /skal du betale\s*100 kr\. i stedet for 50 kr\./);
+await shot(anders2, 'indsigelse-ark');
+await anders2.click('.sheet button[type=submit]');
+assert.match(await anders2.textContent('.sheet .err'), /Skriv, hvorfor/);
+await anders2.fill('.sheet textarea[name=reason]', 'Jeg havde ikke radio den dag');
+await anders2.click('.sheet button[type=submit]');
+await anders2.waitForSelector('.slip .stamp.objection');
+assert.equal(await radio.locator('[data-act=pay-fine]').count(), 0, 'bøden skal ikke betales, mens indsigelsen venter');
+assert.equal(await radio.locator('[data-act=object]').count(), 0, 'kun én indsigelse');
+await radio.scrollIntoViewIfNeeded(); await shot(anders2, 'indsigelse-venter');
+await mette.goto(`${BASE}/#styring-raad`); await mette.reload(); await mette.waitForSelector('.slip .obj');
+assert.equal(await mette.locator('.slip:has(.obj) [data-act=judge]').count(), 0, 'den, der gav bøden, kan ikke afgøre indsigelsen');
+assert.match(await mette.textContent('.slip:has(.obj)'), /Du gav bøden/);
+await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.balance');
+assert.match(await tim.textContent('#app'), /1\s*indsigelse venter på bøderådet/);
+await tim.goto(`${BASE}/#styring-raad`); await tim.waitForSelector('.slip .obj');
+await shot(tim, 'indsigelse-raadet');
+await tim.click('.slip:has(.obj) [data-act=judge][data-ok="0"]');
+await tim.fill('.sheet textarea[name=note]', 'Radioen var skrevet ud til dig');
+await shot(tim, 'indsigelse-afvis');
+await tim.click('.sheet button[type=submit]');
+await tim.waitForSelector('.toast.show');
+const radioRow = (await db.query(`select f.amount, o.status from bk.fines f join bk.objections o on o.fine_id = f.id where f.reason = 'Radioen lå i bilen'`)).rows[0];
+assert.deepEqual([radioRow.amount, radioRow.status], [100, 'rejected']);
+await anders2.goto(`${BASE}/#boeder`); await anders2.reload(); await anders2.waitForSelector('.slip .obj.lost');
+assert.match(await radio.textContent(), /fordoblet fra 50 kr\. til 100 kr\.(?!\.)/);
+assert.match(await radio.locator('[data-act=pay-fine]').textContent(), /Betal 100 kr\./);
+step('Indsigelse: kun én, giveren kan ikke afgøre den, afvist = dobbelt beløb');
+
+// 16. Kommentarer og reaktioner
+await kasper.goto(`${BASE}/#boeder`); await kasper.reload(); await kasper.waitForSelector('.slip');
+const kslip = kasper.locator('.slip', { hasText: 'Radioen lå i bilen' });
+await kslip.locator('[data-act=open-fine][data-focus=comment]').click();
+await kasper.waitForSelector('.sheet form[data-form=comment]');
+await kasper.fill('.sheet textarea[name=body]', 'Klassisk Anders 😅');
+await kasper.click('.sheet form[data-form=comment] button[type=submit]');
+await kasper.waitForSelector('.sheet .cmt');
+assert.match(await kasper.textContent('.sheet .cmt'), /Kasper.*Klassisk Anders/s);
+await kasper.click('.sheet [data-act=react][data-e="😂"]');
+await kasper.waitForSelector('.sheet .rx.on');
+await kasper.waitForTimeout(400);
+assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, '😂');
+await shot(kasper, 'kommentarer-ark');
+await kasper.click('.sheet .x');
+await kasper.waitForSelector('.slip .social .rx.on');
+assert.match(await kslip.locator('.social').textContent(), /😂\s*1.*💬\s*1/s);
+await kslip.scrollIntoViewIfNeeded(); await shot(kasper, 'kort-med-reaktioner');
+await kslip.locator('.social [data-act=react][data-e="😂"]').click();
+await kasper.waitForTimeout(500);
+assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, null, 'tryk igen fjerner reaktionen');
+await anders2.goto(`${BASE}/#boeder`); await anders2.reload(); await anders2.waitForSelector('.slip');
+await radio.locator('.slip-title').click();
+await anders2.waitForSelector('.sheet .cmt');
+assert.equal(await anders2.locator('.sheet [data-act=hide-comment]').count(), 0, 'man kan ikke fjerne andres kommentarer');
+await anders2.click('.sheet .x');
+step('Kommentarer og reaktioner virker');
+
+// 17. Påmindelse dagen før d. 1., bøderådet ser Fjernede bøder og kan tilføje til bødelisten
+await db.query(`create or replace function bk.today() returns date language sql stable set search_path = '' as $$ select date '2026-12-31' $$`);
+await anders2.goto(`${BASE}/#hjem`); await anders2.reload(); await anders2.waitForSelector('.balance');
+await anders2.waitForSelector('.tip.remind');
+assert.match(await anders2.textContent('.tip.remind'), /I morgen d\. 1\..*\(50 kr\.\)\. Du skylder \d+ kr\. lige nu\./s);
+await shot(anders2, 'paamindelse');
+await db.query(`create or replace function bk.today() returns date language sql stable set search_path = '' as $$ select (now() at time zone 'Europe/Copenhagen')::date $$`);
+await mette.goto(`${BASE}/#styring-fjernet`); await mette.reload(); await mette.waitForSelector('#removed-list');
+await mette.goto(`${BASE}/#styring-liste`); await mette.waitForSelector('#type-list');
+await mette.click('[data-act=edit-type]:not([data-id])');
+await mette.fill('.sheet input[name=title]', 'Glemt vandflaske'); await mette.fill('.sheet input[name=amount]', '15');
+await mette.click('.sheet button[type=submit]'); await mette.waitForSelector('.toast.show');
+assert.equal((await db.query(`select amount from bk.fine_types where title = 'Glemt vandflaske'`)).rows[0].amount, 15);
+step('Påmindelse dagen før, og bøderådet ser Fjernede bøder og kan tilføje bøder');
 
 console.log('Konsolfejl:', errors.length ? errors : 'ingen');
 await browser.close();

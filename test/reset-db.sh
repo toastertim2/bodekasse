@@ -17,3 +17,5 @@ run supabase/migrations/007_artig.sql
 run supabase/migrations/007b_rettigheder.sql
 run supabase/migrations/008_slettet.sql
 run supabase/migrations/008b_rettigheder.sql
+run supabase/migrations/009_indsigelse.sql
+run supabase/migrations/009b_rettigheder.sql

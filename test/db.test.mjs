@@ -410,3 +410,97 @@ test('admin kan markere slettede bøder som set', async () => {
   assert.ok(st.me.removed_seen_at && Date.parse(st.me.removed_seen_at) > Date.now() - 60000, 'tidspunktet er gemt');
   assert.equal((await call(U.Anders, 'app_state')).me.removed_seen_at, null, 'andre end admin får det ikke');
 });
+
+const radio = async () => (await q(`select id from bk.fine_types where title = 'Glemt radio'`))[0].id;
+const give = async (by, to, reason, now = true) => call(by, 'propose_fine',
+  { p_recipient: to, p_type: await radio(), p_quantity: 1, p_amount: 50, p_reason: reason, p_approve_now: now });
+
+test('indsigelse: én gang, rådet afgør, og taber man, bliver bøden dobbelt', async () => {
+  const f1 = await give(U.Kurt, U.Anders, 'Glemte radioen');
+  const f2 = await give(U.Kurt, U.Anders, 'Glemte den igen');
+  const pend = await give(U.Mette, U.Anders, 'Venter stadig', false);
+  await rejects(call(U.Mette, 'object_fine', { p_id: f1, p_reason: 'Ikke min bøde' }), /egne bøder/);
+  await rejects(call(U.Anders, 'object_fine', { p_id: pend, p_reason: 'Den er forkert' }), /godkendt bøde/);
+  await rejects(call(U.Anders, 'object_fine', { p_id: f1, p_reason: 'x' }), /3-500/);
+  await rejects(call(null, 'object_fine', { p_id: f1, p_reason: 'Anonym klage' }), /permission denied|logget ind/);
+  await call(U.Anders, 'object_fine', { p_id: f1, p_reason: ' Jeg havde radioen med ' });
+  await rejects(call(U.Anders, 'object_fine', { p_id: f1, p_reason: 'En gang til' }), /kun én gang/);
+
+  await rejects(call(U.Kasper, 'decide_objection', { p_id: f1, p_accept: true, p_note: 'Fint nok' }), /Kun bøderådet/);
+  await rejects(call(U.Kurt, 'decide_objection', { p_id: f1, p_accept: false, p_note: 'Nej da' }), /gav selv bøden/);
+  await rejects(call(U.Mette, 'decide_objection', { p_id: f1, p_accept: false, p_note: '' }), /3-300/);
+  const st = await call(U.Kasper, 'app_state');
+  const o = st.objections.find(x => x.fine_id == f1);
+  assert.deepEqual([o.status, o.user_id, o.reason], ['pending', U.Anders, 'Jeg havde radioen med'], 'alle kan se indsigelsen');
+
+  await call(U.Mette, 'decide_objection', { p_id: f1, p_accept: false, p_note: 'Radioen lå i skabet' });
+  const r1 = (await q('select amount, status from bk.fines where id = $1', [f1]))[0];
+  assert.deepEqual([r1.amount, r1.status], [100, 'approved'], 'taber man, bliver beløbet dobbelt');
+  const o1 = (await q('select status, old_amount, decided_by, decision_note from bk.objections where fine_id = $1', [f1]))[0];
+  assert.deepEqual([o1.status, o1.old_amount, o1.decided_by, o1.decision_note], ['rejected', 50, U.Mette, 'Radioen lå i skabet']);
+  await rejects(call(U.Tim, 'decide_objection', { p_id: f1, p_accept: true, p_note: 'Fortryder' }), /allerede afgjort/);
+
+  await call(U.Anders, 'object_fine', { p_id: f2, p_reason: 'Det var ikke mig' });
+  await rejects(call(U.Anders, 'decide_objection', { p_id: f2, p_accept: true, p_note: 'Enig med mig selv' }), /Kun bøderådet/);
+  await call(U.Tim, 'decide_objection', { p_id: f2, p_accept: true, p_note: 'Det var Kurt selv' });
+  const r2 = (await q('select status, amount, decided_by, decision_note from bk.fines where id = $1', [f2]))[0];
+  assert.deepEqual([r2.status, r2.amount, r2.decided_by], ['annulled', 50, U.Tim], 'medhold sletter bøden');
+  assert.match(r2.decision_note, /^Indsigelse godkendt: Det var Kurt selv$/);
+  assert.equal((await q('select status from bk.objections where fine_id = $1', [f2]))[0].status, 'accepted');
+
+  const f3 = await give(U.Kurt, U.Anders, 'Tredje gang');
+  await call(U.Anders, 'object_fine', { p_id: f3, p_reason: 'Måske forkert' });
+  await rejects(call(U.Mette, 'withdraw_objection', { p_id: f3 }), /egen indsigelse/);
+  await call(U.Anders, 'withdraw_objection', { p_id: f3 });
+  await rejects(call(U.Mette, 'decide_objection', { p_id: f3, p_accept: true, p_note: 'For sent' }), /trukket tilbage/);
+  await rejects(call(U.Anders, 'object_fine', { p_id: f3, p_reason: 'Nu igen alligevel' }), /kun én gang/);
+
+  const log = (await call(U.Tim, 'app_state')).events.map(e => e.text).join('\n');
+  assert.match(log, /Anders gjorde indsigelse mod bøde/);
+  assert.match(log, /Mette afviste Anderss indsigelse .* fordoblet fra 50 kr\. til 100 kr\./);
+  assert.match(log, /Tim gav Anders medhold i indsigelsen/);
+});
+
+test('bøder med en indsigelse, der venter, tæller ikke med i sen betaling', async () => {
+  const lt = (await q('select late_fee_type_id from bk.settings'))[0].late_fee_type_id;
+  await q('update bk.settings set late_fee_enabled = true');
+  await signup('Lise', (await q('select invite_code from bk.settings'))[0].invite_code);
+  const f = await give(U.Mette, U.Lise, 'Første dag');
+  await call(U.Lise, 'object_fine', { p_id: f, p_reason: 'Jeg var ikke på arbejde' });
+  const lateOf = async () => (await q('select count(*)::int as n from bk.fines where recipient_id = $1 and fine_type_id = $2', [U.Lise, lt]))[0].n;
+  await q('truncate bk.late_fee_runs'); await q('select bk.run_late_fees()');
+  assert.equal(await lateOf(), 0, 'ingen bøde for sen betaling, mens indsigelsen venter');
+  await call(U.Kurt, 'decide_objection', { p_id: f, p_accept: false, p_note: 'Du var der' });
+  await q('truncate bk.late_fee_runs'); await q('select bk.run_late_fees()');
+  assert.equal(await lateOf(), 1, 'når indsigelsen er afvist, tæller den med igen');
+});
+
+test('kommentarer og reaktioner på bøder', async () => {
+  const f = await give(U.Mette, U.Kurt, 'Til kommentarer');
+  await rejects(call(null, 'add_comment', { p_fine: f, p_body: 'hej' }), /permission denied|logget ind/);
+  await rejects(call(U.Anders, 'add_comment', { p_fine: f, p_body: '   ' }), /Skriv en kommentar/);
+  await rejects(call(U.Anders, 'add_comment', { p_fine: 999999, p_body: 'hej' }), /findes ikke/);
+  await rejects(call(U.Anders, 'add_comment', { p_fine: f, p_body: 'x'.repeat(501) }), /500 tegn/);
+  const c1 = await call(U.Anders, 'add_comment', { p_fine: f, p_body: ' Haha, fortjent ' });
+  const c2 = await call(U.Mette, 'add_comment', { p_fine: f, p_body: 'Enig' });
+  let st = await call(U.Kasper, 'app_state');
+  assert.deepEqual(st.comments.filter(c => c.fine_id == f).map(c => [c.user_id, c.body]),
+    [[U.Anders, 'Haha, fortjent'], [U.Mette, 'Enig']], 'alle ser kommentarerne i rækkefølge');
+  await rejects(call(U.Anders, 'hide_comment', { p_id: c2 }), /egne kommentarer/);
+  await call(U.Anders, 'hide_comment', { p_id: c1 });
+  await call(U.Tim, 'hide_comment', { p_id: c2 });
+  await rejects(call(U.Tim, 'hide_comment', { p_id: c2 }), /findes ikke/);
+  st = await call(U.Kasper, 'app_state');
+  assert.equal(st.comments.filter(c => c.fine_id == f).length, 0, 'fjernede kommentarer vises ikke');
+  assert.match((await call(U.Tim, 'app_state')).events.map(e => e.text).join('\n'), /Tim fjernede en kommentar fra Mette/);
+
+  await rejects(call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '💩' }), /findes ikke/);
+  await call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '😂' });
+  await call(U.Mette, 'react_fine', { p_fine: f, p_emoji: '🔥' });
+  const mine = async () => (await call(U.Kasper, 'app_state')).reactions.filter(r => r.fine_id == f).map(r => [r.user_id, r.emoji]);
+  assert.deepEqual(await mine(), [[U.Anders, '😂'], [U.Mette, '🔥']]);
+  await call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '👍' });
+  assert.deepEqual((await mine()).find(r => r[0] === U.Anders), [U.Anders, '👍'], 'ny reaktion erstatter den gamle');
+  await call(U.Anders, 'react_fine', { p_fine: f, p_emoji: '👍' });
+  assert.deepEqual(await mine(), [[U.Mette, '🔥']], 'samme reaktion igen fjerner den');
+});
