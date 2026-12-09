@@ -763,6 +763,10 @@ test('tal på app-ikonet, @nævn i kommentarer og besked om reaktioner', async (
   assert.equal(await badge(U.Kasper), kasperBefore + 1, 'kassereren skal bekræfte betalingen');
   await call(U.Søren, 'object_fine', { p_id: f2, p_reason: 'Uenig' });
   assert.equal(await badge(U.Søren), 0, 'en bøde med indsigelse skal ikke betales nu');
+  const f3 = await give(U.Tim, U.Søren, 'Tredje');
+  await call(U.Søren, 'report_payment', { p_amount: 50, p_note: '' });
+  assert.equal(await badge(U.Søren), 0, 'betalt alt andet end bøden med indsigelse: intet mangler (Tims fejl)');
+  await call(U.Tim, 'annul_fine', { p_id: f3, p_note: 'Kun til test' });
   await call(U.Søren, 'withdraw_objection', { p_id: f2 });
 
   // @nævn: fulde navn, eller fornavn hvis det er entydigt; ikke dobbelt besked

@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.11.3';
+const VERSION = '1.11.4';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -185,9 +185,10 @@ function toPayCount() {
   const p = mePerson(), covered = (p.paid || 0) + (p.reported || 0);
   const t = (f) => Date.parse(f.decided_at || f.created_at) || 0;
   let cum = 0;
-  return S.fines.filter(f => f.recipient_id === me().id && f.status === 'approved')
+  // Bøder med en indsigelse, der venter, tæller slet ikke med (heller ikke i summen), som i myOpen().
+  return S.fines.filter(f => f.recipient_id === me().id && f.status === 'approved' && !objPending(f))
     .sort((a, b) => (t(a) - t(b)) || (a.id - b.id))
-    .filter(f => (cum += f.amount) > covered && !objPending(f)).length;
+    .filter(f => (cum += f.amount) > covered).length;
 }
 /* Tallet på app-ikonet (hjemmeskærmen). Push-beskeder sætter det også, når appen er lukket. */
 function updateBadge() {
