@@ -294,6 +294,31 @@ await tim.evaluate(() => document.querySelector('form[data-form=artig]').scrollI
 await shot(tim, 'artigboede');
 step('Artigbøden er sat op og tjekket');
 
+// 10e. Mette (bøderådet) annullerer den automatiske bøde: den står som SLETTET, og Tim får besked
+const lateRecipient = (await db.query(`select p.name from bk.fines f join bk.profiles p on p.id = f.recipient_id where f.proposer_id is null and f.status = 'approved' limit 1`)).rows[0].name;
+assert.notEqual(lateRecipient, 'Mette K');
+await mette.goto(`${BASE}/#boeder`); await mette.reload(); await mette.waitForSelector('.slip');
+const lateSlip = mette.locator('.slip', { hasText: 'For sen betaling' }).first();
+await lateSlip.locator('[data-act=annul]').click();
+await mette.fill('.sheet textarea[name=note]', 'Han havde betalt kontant');
+await mette.click('.sheet button[type=submit]');
+await mette.waitForSelector('.slip .stamp.deleted');
+assert.equal((await mette.textContent('.slip .stamp.deleted')).trim().toLowerCase(), 'slettet');
+await mette.locator('.slip.st-deleted').first().scrollIntoViewIfNeeded();
+await shot(mette, 'slettet-boede');
+await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.todo.alert');
+assert.match(await tim.textContent('.todo.alert'), /1\s*bøde er slettet/);
+assert.match(await tim.textContent('a.tab[href="#styring"] .badge'), /\d/);
+await shot(tim, 'admin-besked');
+await tim.click('.todo.alert');
+await tim.waitForSelector('#removed-list .tag.red');
+assert.match(await tim.textContent('#removed-list'), /Slettet af Mette K/i);
+await shot(tim, 'fjernede-ny');
+await tim.waitForTimeout(500);
+await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.balance');
+assert.equal(await tim.locator('.todo.alert').count(), 0, 'beskeden er væk, når den er set');
+step('Slettet bøde: rødt SLETTET-stempel og besked til admin, der forsvinder når den er set');
+
 // 11. Glemt kode: Tim laver midlertidig kode til Anders
 await tim.goto(`${BASE}/#styring-brugere`); await tim.reload(); await tim.waitForSelector('#user-list');
 await tim.click('#user-list .row:has-text("Anders B")');

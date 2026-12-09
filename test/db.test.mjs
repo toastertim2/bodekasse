@@ -401,3 +401,12 @@ test('Artigbøden gives til dem, der ikke fik bøder af kolleger i måneden før
   assert.equal(st.settings.artig_enabled, true);
   assert.equal((await call(U.Anders, 'app_state')).artig_runs, null, 'kun admin ser kørslerne');
 });
+
+test('admin kan markere slettede bøder som set', async () => {
+  await rejects(call(U.Anders, 'admin_seen_removed'), /Kun administratorer/);
+  await rejects(call(null, 'admin_seen_removed'), /permission denied|Log ind/);
+  await call(U.Tim, 'admin_seen_removed');
+  const st = await call(U.Tim, 'app_state');
+  assert.ok(st.me.removed_seen_at && Date.parse(st.me.removed_seen_at) > Date.now() - 60000, 'tidspunktet er gemt');
+  assert.equal((await call(U.Anders, 'app_state')).me.removed_seen_at, null, 'andre end admin får det ikke');
+});

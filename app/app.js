@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -134,8 +134,17 @@ function fineState(f) {
   }
   if (f.status === 'rejected') return { key: 'rejected', stamp: 'Afvist', text: '' };
   if (f.status === 'withdrawn') return { key: 'withdrawn', stamp: 'Trukket tilbage', text: '' };
+  if (isDeleted(f)) return { key: 'deleted', stamp: 'Slettet', text: '' };
   return { key: 'annulled', stamp: 'Annulleret', text: '' };
 }
+/* Slettet = annulleret af en anden end den, der gav bøden (automatiske bøder har ingen giver). */
+const isDeleted = (f) => f.status === 'annulled' && !!f.decided_by && f.decided_by !== f.proposer_id;
+/* Slettede bøder, administratoren ikke har set endnu (ikke dem, han selv har slettet). */
+const removedNew = () => {
+  if (!me().is_admin) return [];
+  const seen = me().removed_seen_at ? Date.parse(me().removed_seen_at) : 0;
+  return S.fines.filter(f => isDeleted(f) && f.decided_by !== me().id && Date.parse(f.decided_at) > seen);
+};
 function calcLine(f) {
   const std = f.base_amount * f.quantity;
   const parts = [];
@@ -198,7 +207,7 @@ function header() {
 function tabbar() {
   const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Brugere']];
   if (hasRoles()) items.push(['styring', 'Styring']);
-  const badge = toDecide().length + toConfirm().length;
+  const badge = toDecide().length + toConfirm().length + removedNew().length;
   return `<nav class="tabs" aria-label="Menu"><div class="tabs-in">${items.map(([k, l]) =>
     `<a class="tab${ui.tab === k ? ' on' : ''}" href="#${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span>${k === 'styring' && badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('')}</div></nav>`;
 }
@@ -333,6 +342,8 @@ function viewHome() {
   const todos = [];
   const nd = toDecide().length, nc = toConfirm().length;
   if (nd) todos.push(`<a class="todo" href="#styring-raad"><span class="n">${nd}</span><span class="grow">${nd === 1 ? 'forslag venter' : 'forslag venter'} på bøderådet</span><span class="arrow">›</span></a>`);
+  const nr = removedNew().length;
+  if (nr) todos.push(`<a class="todo alert" href="#styring-fjernet"><span class="n">${nr}</span><span class="grow">${nr === 1 ? 'bøde er' : 'bøder er'} slettet af en anden end den, der gav ${nr === 1 ? 'den' : 'dem'}</span><span class="arrow">›</span></a>`);
   if (nc) todos.push(`<a class="todo" href="#styring-kasse"><span class="n">${nc}</span><span class="grow">${nc === 1 ? 'betaling skal' : 'betalinger skal'} bekræftes</span><span class="arrow">›</span></a>`);
   const tips = [];
   if (me().is_admin) {
@@ -429,7 +440,7 @@ function fineCard(f, opts = {}) {
   if (f.status === 'approved' && f.decided_by) decided = `Godkendt af ${esc(nm(f.decided_by))}${f.decided_by === f.proposer_id && sameMinute(f.decided_at, f.created_at) ? ' med det samme' : ` ${esc(fmtWhen(f.decided_at))}`}`;
   if (f.status === 'approved' && auto) decided = `Givet automatisk af ${APP_NAME}`;
   if (f.status === 'rejected') decided = `Afvist af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
-  if (f.status === 'annulled') decided = `Annulleret af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
+  if (f.status === 'annulled') decided = `${isDeleted(f) ? 'Slettet' : 'Annulleret'} af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
   if (f.status === 'withdrawn') decided = `Trukket tilbage af ${esc(nm(f.proposer_id))} ${esc(fmtWhen(f.decided_at))}`;
   const pct = f.status === 'approved' ? Math.min(100, Math.round(100 * (f.paid_amount || 0) / f.amount)) : 0;
   const from = auto ? 'Automatisk' : self ? '' : `Fra ${esc(nm(f.proposer_id))}`;
@@ -533,7 +544,7 @@ function filterFines(key) {
       case 'betalt': return st === 'paid';
       case 'mig': return f.recipient_id === id;
       case 'fra-mig': return f.proposer_id === id;
-      case 'afvist': return ['rejected', 'withdrawn', 'annulled'].includes(st);
+      case 'afvist': return ['rejected', 'withdrawn', 'annulled', 'deleted'].includes(st);
       default: return true;
     }
   });
@@ -572,7 +583,7 @@ function adminSubs() {
   const subs = [];
   if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length]);
   if (me().can_cash) subs.push(['kasse', 'Kasse', toConfirm().length]);
-  if (me().is_admin) subs.push(['brugere', 'Invitér og roller'], ['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder'], ['regneark', 'Regneark'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
+  if (me().is_admin) subs.push(['brugere', 'Invitér og roller'], ['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder', removedNew().length], ['regneark', 'Regneark'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
   return subs;
 }
 function viewAdmin() {
@@ -660,14 +671,21 @@ function viewSettings() {
 }
 const REMOVED = { annulled: 'Annulleret', rejected: 'Afvist', withdrawn: 'Trukket tilbage' };
 function viewRemoved() {
+  const fresh = removedNew();
+  if (fresh.length) {
+    ui.freshRemoved = new Set(fresh.map(f => f.id));
+    me().removed_seen_at = new Date().toISOString();   // med det samme, så tallet forsvinder
+    api('admin_seen_removed').catch(() => {});
+  }
+  const isNew = (f) => ui.freshRemoved && ui.freshRemoved.has(f.id);
   const list = S.fines.filter(f => REMOVED[f.status])
     .sort((a, b) => String(b.decided_at || b.created_at).localeCompare(String(a.decided_at || a.created_at)));
   const n = (k) => list.filter(f => f.status === k).length;
   return `<h1 class="page-title">Fjernede bøder</h1><p class="lead">Alle bøder, der er annulleret, afvist eller trukket tilbage: hvem gjorde det, hvornår og hvorfor. Den nyeste står øverst.</p>
-    <div class="stats"><div class="stat"><span>Annulleret</span><b>${n('annulled')}</b></div><div class="stat"><span>Afvist</span><b>${n('rejected')}</b></div><div class="stat"><span>Trukket tilbage</span><b>${n('withdrawn')}</b></div></div>
+    <div class="stats"><div class="stat"><span>Slettet / annulleret</span><b>${n('annulled')}</b></div><div class="stat"><span>Afvist</span><b>${n('rejected')}</b></div><div class="stat"><span>Trukket tilbage</span><b>${n('withdrawn')}</b></div></div>
     ${list.length ? `<input class="inp search" type="search" placeholder="Søg navn, bøde eller begrundelse" data-filter="#removed-list" aria-label="Søg i fjernede bøder">
     <div class="rows" id="removed-list">${list.map(f => `<div class="row" style="cursor:default" data-s="${esc(lc([nm(f.recipient_id), nm(f.decided_by), f.title, f.decision_note].join(' ')))}"><span class="grow">
-      <span class="t">${esc(REMOVED[f.status])} af ${esc(nm(f.decided_by))} · ${esc(fmtWhen(f.decided_at))}</span>
+      <span class="t">${isNew(f) ? '<span class="tag red">Ny</span> ' : ''}${isDeleted(f) ? '<b class="del">Slettet</b>' : esc(REMOVED[f.status])} af ${esc(nm(f.decided_by))} · ${esc(fmtWhen(f.decided_at))}</span>
       <span class="s">${esc(nm(f.recipient_id))}: ${esc(f.title)} · ${kr(f.amount)} · givet ${esc(fmtWhen(f.created_at))}${f.proposer_id && f.proposer_id !== f.recipient_id ? ` af ${esc(nm(f.proposer_id))}` : ''}</span>
       <span class="s">${f.decision_note ? `Hvorfor: ${esc(f.decision_note)}` : f.status === 'withdrawn' ? 'Trukket tilbage af den, der gav den' : 'Ingen begrundelse skrevet'}</span></span></div>`).join('')}</div>`
     : '<p class="empty">Ingen bøder er fjernet endnu.</p>'}`;
@@ -1068,7 +1086,7 @@ document.addEventListener('submit', (ev) => {
       if (!ok && String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor bøden afvises.');
       return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' }); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
     case 'annul': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
-      return busy(btn, async () => { await api('annul_fine', { p_id: Number(id), p_note: d.note }); await after('Bøden er annulleret'); });
+      return busy(btn, async () => { await api('annul_fine', { p_id: Number(id), p_note: d.note }); const ff = S.fines.find(x => String(x.id) === String(id)); await after(ff && ff.proposer_id === me().id ? 'Bøden er annulleret' : 'Bøden er slettet'); });
     case 'handle-pay': { const ok = !btn || btn.dataset.ok !== '0', a = intOf(d.amount);
       if (ok && !(a > 0)) return fail('Skriv beløbet.');
       return busy(btn, async () => { await api('handle_payment', { p_id: Number(id), p_confirm: ok, p_amount: ok ? a : null, p_note: d.note || '' }); await after(ok ? 'Betalingen er bekræftet' : 'Markeret som ikke modtaget'); }); }

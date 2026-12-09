@@ -15,3 +15,5 @@ run supabase/migrations/005_kasserer.sql
 run supabase/migrations/006_navn.sql
 run supabase/migrations/007_artig.sql
 run supabase/migrations/007b_rettigheder.sql
+run supabase/migrations/008_slettet.sql
+run supabase/migrations/008b_rettigheder.sql

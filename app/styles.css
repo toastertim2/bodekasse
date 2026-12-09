@@ -215,6 +215,10 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .stamp.partial { color: var(--red); background: var(--red-soft); }
 .stamp.paid { color: var(--green); background: var(--green-soft); }
 .stamp.rejected, .stamp.withdrawn, .stamp.annulled { color: var(--grey); }
+.stamp.deleted { color: var(--red); background: var(--red-soft); }
+.slip.st-deleted { opacity: .9; }
+.slip.st-deleted .slip-amt { text-decoration: line-through; color: var(--muted); }
+.del { color: var(--red); font-weight: 900; text-transform: uppercase; letter-spacing: .03em; }
 .progress { height: 8px; border-radius: 4px; background: var(--soft); margin-top: 10px; overflow: hidden; }
 .progress i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--bar-top), var(--bar-bot)); }
 
@@ -244,6 +248,8 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .todo .n { font: 900 28px/1 var(--font); color: var(--sun); min-width: 28px; text-align: center; }
 .todo .grow { flex: 1; font-weight: 800; }
 .todo .arrow { font-size: 24px; font-weight: 900; }
+.todo.alert { background: var(--red); color: #fff; }
+.todo.alert .n { color: #fff; }
 .tip { padding: 14px 16px; border-radius: 18px; background: var(--card); border: 1.5px solid var(--line); margin-top: 12px; }
 .tip h3 { font-size: 18px; margin-bottom: 4px; }
 .tip.warn { background: var(--amber-soft); border-color: transparent; }
