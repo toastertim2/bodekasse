@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -193,6 +193,7 @@ window.addEventListener('hashchange', () => { readHash(); closeSheet(true); rend
 function render() {
   dirty = false;
   if (!sb) return;
+  showIosGuide();
   if (!session) return renderAuth();
   if (!S) { appEl.innerHTML = `<div class="boot">${SUN}<p class="boot-title">${APP_NAME}</p><p class="boot-sub">Henter&nbsp;…</p></div>`; return; }
   if (ui.tab === 'styring' && !hasRoles()) ui.tab = 'hjem';
@@ -385,7 +386,9 @@ function viewHome() {
   const standalone = isStandalone();
   const pt = pushTip(); if (pt) tips.push(pt);
   if (!standalone && store.get('tip-install') !== 'luk') {
-    tips.push(`<div class="tip"><h3>Læg ${APP_NAME} på hjemmeskærmen</h3><p class="small">iPhone: tryk på Del-knappen i Safari og vælg "Føj til hjemmeskærm". Android: tryk på ⋮ i Chrome og vælg "Føj til startskærm".${isIOS() ? ' Så kan du også få notifikationer.' : ''}</p><button class="linkbtn" data-act="tip-close">Luk</button></div>`);
+    tips.push(isIOS()
+      ? `<div class="tip"><h3>Læg ${APP_NAME} på hjemmeskærmen</h3><p class="small">Så åbner den som en app, og du kan få notifikationer på din iPhone.</p><div class="btn-row"><button class="btn primary sm" data-act="ios-guide">Vis mig hvordan</button><button class="linkbtn" data-act="tip-close">Luk</button></div></div>`
+      : `<div class="tip"><h3>Læg ${APP_NAME} på hjemmeskærmen</h3><p class="small">Tryk på ⋮ i Chrome, og vælg "Føj til startskærm" (eller "Installér app").</p><button class="linkbtn" data-act="tip-close">Luk</button></div>`);
   }
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
@@ -918,7 +921,7 @@ const pushOn = () => pushOK() && !!pushState.sub && Notification.permission === 
 function pushSection() {
   let body;
   if (!pushOK()) body = isIOS() && !isStandalone()
-    ? '<p class="small">På iPhone kan du få notifikationer, når appen ligger på hjemmeskærmen. Tryk på Del-knappen i Safari, vælg "Føj til hjemmeskærm", og åbn appen derfra.</p>'
+    ? '<p class="small">På iPhone kan du få notifikationer, når appen ligger på hjemmeskærmen, og du åbner den derfra.</p><button class="btn primary block" data-act="ios-guide">Vis mig hvordan</button>'
     : '<p class="small">Din browser kan ikke vise notifikationer. Prøv Chrome eller Safari på telefonen.</p>';
   else if (Notification.permission === 'denied') body = '<p class="small">Notifikationer er blokeret. Slå dem til for appen i telefonens indstillinger, og prøv igen.</p>';
   else if (pushOn()) body = `<p class="small">Slået til på denne telefon. Vælg, hvad du vil have besked om:</p>
@@ -945,6 +948,61 @@ function pushTip() {
   if (!pushOK() || !pushState.checked || pushOn() || Notification.permission !== 'default' || store.get('tip-push') === 'luk') return '';
   return `<div class="tip"><h3>Få besked på telefonen</h3><p class="small">Når du får en bøde, når nogen kommenterer, og dagen før d. 1., hvis du skylder.</p>
     <div class="btn-row"><button class="btn primary sm" data-act="push-on">Slå notifikationer til</button><button class="linkbtn" data-act="tip-push-close">Ikke nu</button></div></div>`;
+}
+/* ---------- iPhone: læg appen på hjemmeskærmen ----------
+   På iPhone kan en webapp kun få notifikationer, når den ligger på hjemmeskærmen.
+   Vejledningen viser trinene for den browser, man bruger, og en pil mod knappen. */
+const SHARE_ICON = '<svg class="ico-share" viewBox="0 0 24 24" aria-label="Del-knappen" role="img"><path d="M12 2.5 7.8 6.7l1.4 1.4L11 6.3V15h2V6.3l1.8 1.8 1.4-1.4z"/><path d="M6 10h3v2H7v8h10v-8h-2v-2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1z"/></svg>';
+function iosInfo() {
+  const ua = navigator.userAgent;
+  const m = ua.match(/OS (\d+)_(\d+)/);
+  const os = m ? Number(m[1]) * 100 + Number(m[2]) : 0;   // 16.4 -> 1604, 0 = ukendt (fx iPad)
+  const ipad = /iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let browser = 'safari';
+  if (/CriOS/.test(ua)) browser = 'chrome';
+  else if (/FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua)) browser = 'andet';
+  else if (/FBAN|FBAV|FB_IAB|Instagram|Snapchat|Messenger|musical_ly|TikTok|LinkedInApp|GSA\/|Line\//.test(ua) || !/Safari\//.test(ua)) browser = 'app';
+  const safari26 = browser === 'safari' && Number((ua.match(/Version\/(\d+)/) || [])[1] || 0) >= 26;
+  return { os, ipad, browser, safari26, old: os > 0 && os < 1604 };
+}
+const iosGuideWanted = () => isIOS() && !isStandalone() && !ui.iosGuideHidden && store.get('tip-ios') !== 'luk';
+function iosGuideHTML() {
+  const i = iosInfo();
+  const li = (a) => `<ol class="steps">${a.map(x => `<li>${x}</li>`).join('')}</ol>`;
+  const add = '"Føj til hjemmeskærm"';
+  let steps, arrow = '', note = '';
+  if (i.browser === 'app') {
+    steps = `<p>Du har åbnet siden inde i en anden app. Åbn den i Safari først: tryk på <b>•••</b> eller kompasset, og vælg <b>Åbn i Safari</b>. Eller kopiér linket og sæt det ind i Safari.</p>
+      <button class="btn ghost sm" data-act="copy" data-text="${esc(location.href)}">Kopiér linket</button>`;
+  } else if (i.browser === 'safari') {
+    steps = i.safari26 && !i.ipad
+      ? li([`Tryk på <b>•••</b> nederst til højre (eller på ${SHARE_ICON}, hvis du kan se den).`, `Tryk på <b>Del</b> ${SHARE_ICON}.`, `Rul ned, og vælg ${add}.`, 'Lad <b>Åbn som webapp</b> være slået til, og tryk <b>Tilføj</b>.'])
+      : li([`Tryk på ${SHARE_ICON} ${i.ipad ? 'øverst til højre' : 'nederst på skærmen'}.`, `Rul ned, og vælg ${add}.`, 'Tryk <b>Tilføj</b>.']);
+    arrow = i.ipad ? 'op hojre' : i.safari26 ? 'ned hojre' : 'ned midt';
+    if (i.old) note = 'Din iPhone er for gammel til notifikationer (det kræver iOS 16.4). Du kan stadig lægge appen på hjemmeskærmen.';
+  } else if (i.old) {
+    steps = `<p>På din iPhone kan det kun lade sig gøre i <b>Safari</b>. Åbn linket i Safari, så viser appen dig hvordan. Opdaterer du telefonen til iOS 16.4 eller nyere, kan du også bruge ${i.browser === 'chrome' ? 'Chrome' : 'din browser'}.</p>
+      <button class="btn ghost sm" data-act="copy" data-text="${esc(location.href)}">Kopiér linket</button>`;
+  } else if (i.browser === 'chrome') {
+    steps = li([`Tryk på ${SHARE_ICON} i adresselinjen øverst til højre. Kan du ikke se den, så tryk på <b>•••</b> og vælg <b>Del</b>.`, `Vælg ${add}.`, 'Tryk <b>Tilføj</b>.']);
+    arrow = 'op hojre';
+  } else {
+    steps = li([`Åbn browserens menu, og vælg <b>Del</b> ${SHARE_ICON}.`, `Vælg ${add}.`, 'Tryk <b>Tilføj</b>.']) + '<p class="small muted">Det er nemmest i Safari.</p>';
+  }
+  return `<div class="iosg ${arrow ? 'arrow ' + arrow : ''}" role="dialog" aria-labelledby="iosg-h">
+    <button class="x" data-act="ios-guide-close" aria-label="Luk">×</button>
+    <h3 id="iosg-h">Læg appen på hjemmeskærmen</h3>
+    <p class="small">Så åbner den som en rigtig app, og du kan få notifikationer. På iPhone virker notifikationer kun, når appen ligger på hjemmeskærmen.</p>
+    ${steps}
+    ${note ? `<p class="small warn-txt">${note}</p>` : ''}
+    <p class="small muted">Når du åbner appen fra hjemmeskærmen, skal du måske logge ind igen.</p>
+  </div>`;
+}
+function showIosGuide() {
+  let el = document.getElementById('ios-guide');
+  if (!iosGuideWanted()) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'ios-guide'; document.body.appendChild(el); }
+  el.innerHTML = iosGuideHTML();
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
   if (e.data && e.data.type === 'open') { try { location.hash = new URL(e.data.url).hash || '#hjem'; } catch (_) { /* ignorér */ } }
@@ -1209,6 +1267,8 @@ document.addEventListener('click', (ev) => {
     case 'auth-mode': ui.auth = el.dataset.mode; ui.authMsg = ''; return renderAuth();
     case 'profile': return sheetProfile();
     case 'tip-close': store.set('tip-install', 'luk'); return render();
+    case 'ios-guide': store.set('tip-ios', ''); ui.iosGuideHidden = false; if (ui.sheetKind) closeSheet(); return showIosGuide();
+    case 'ios-guide-close': store.set('tip-ios', 'luk'); ui.iosGuideHidden = true; return showIosGuide();
     case 'pay': return sheetPay();
     case 'pay-amt': {
       const v = Number(el.dataset.v), inp = $('.sheet input[name=amount]'), t = $('#pay-amt'), m = $('#pay-msg');

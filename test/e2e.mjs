@@ -546,6 +546,54 @@ assert.equal((await db.query(`select count(*)::int n from bk.push_subs s join bk
 await shot(mp, 'push-valg');
 step(`Push: indstilling i profilen (${pushOkNow ? 'telefonen blev tilmeldt' : 'testbrowseren har ingen push-tjeneste'}), og links åbner bøden`);
 
+// 19. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
+const UA = {
+  safari17: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+  safari26: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1',
+  chrome: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
+  chromeOld: 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1',
+  messenger: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/MessengerForiOS;FBAV/450.0]'
+};
+async function iphone(ua) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'da-DK', userAgent: ua });
+  await ctx.addInitScript(() => { delete window.PushManager; });   // Safari uden for hjemmeskærmen har ikke push
+  const page = await ctx.newPage();
+  page.on('pageerror', e => errors.push(`iPhone: ${e.message}`));
+  await page.goto(BASE); await page.waitForSelector('#ios-guide .iosg');
+  return page;
+}
+const ip = await iphone(UA.safari17);
+assert.equal(await ip.getAttribute('.iosg', 'class'), 'iosg arrow ned midt');
+assert.match(await ip.textContent('.iosg'), /Føj til hjemmeskærm/);
+await shot(ip, 'iphone-safari');
+await ip.click('.iosg .x'); await ip.waitForSelector('#ios-guide', { state: 'detached' });
+await ip.reload(); await ip.waitForSelector('.auth'); await ip.waitForTimeout(300);
+assert.equal(await ip.$('#ios-guide'), null, 'lukket vejledning bliver væk');
+await ip.fill('input[name=email]', 'mette@test.dk'); await ip.fill('input[name=password]', 'hemmelig123');
+await ip.click('form[data-form=login] button[type=submit]'); await ip.waitForSelector('.balance');
+await ip.click('.tip [data-act=ios-guide]'); await ip.waitForSelector('#ios-guide .iosg');
+await ip.click('.iosg .x');
+await ip.click('.me-btn'); await ip.waitForSelector('#push-sec [data-act=ios-guide]');
+await ip.click('#push-sec [data-act=ios-guide]'); await ip.waitForSelector('#ios-guide .iosg');
+assert.equal(await ip.$('.sheet-wrap:not([hidden]) .sheet'), null, 'arket lukkes, så vejledningen kan ses');
+const i26 = await iphone(UA.safari26);
+assert.equal(await i26.getAttribute('.iosg', 'class'), 'iosg arrow ned hojre');
+assert.match(await i26.textContent('.iosg'), /•••.*Åbn som webapp/s);
+const ic = await iphone(UA.chrome);
+assert.equal(await ic.getAttribute('.iosg', 'class'), 'iosg arrow op hojre');
+assert.match(await ic.textContent('.iosg'), /adresselinjen/);
+await shot(ic, 'iphone-chrome');
+const ico = await iphone(UA.chromeOld);
+assert.match(await ico.textContent('.iosg'), /kun lade sig gøre i Safari/);
+const im = await iphone(UA.messenger);
+assert.match(await im.textContent('.iosg'), /Åbn i Safari/);
+assert.ok(await im.$('.iosg [data-act=copy]'));
+await shot(im, 'iphone-messenger');
+const android = await phone('Android');
+await android.goto(BASE); await android.waitForSelector('.auth'); await android.waitForTimeout(300);
+assert.equal(await android.$('#ios-guide'), null, 'ingen iPhone-vejledning på Android');
+step('iPhone: vejledning til hjemmeskærmen i Safari, Chrome og apps som Messenger');
+
 console.log('Konsolfejl:', errors.length ? errors : 'ingen');
 await browser.close();
 await db.end();
