@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.11.0';
+const VERSION = '1.11.1';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -546,7 +546,7 @@ function socialBar(f) {
     ? `${counts.map(([e, c]) => `<span class="rx-n">${e}<b>${c}</b></span>`).join('')}${n ? `<span class="rx-n">💬<b>${n}</b></span>` : ''}`
     : '<span>😀 Reagér</span><span class="rx-sep" aria-hidden="true">·</span><span>💬 Kommentér</span>';
   const aria = counts.length || n ? `${total ? plural(total, 'reaktion', 'reaktioner') : ''}${total && n ? ' og ' : ''}${n ? plural(n, 'kommentar', 'kommentarer') : ''}. Åbn for at reagere eller kommentere` : 'Reagér eller kommentér';
-  return `<div class="slip-foot"><button class="social1${mine ? ' on' : ''}" data-act="open-fine" data-id="${esc(f.id)}" data-focus="social" aria-label="${esc(aria)}">${label}</button></div>`;
+  return `<button class="social1${mine ? ' on' : ''}" data-act="open-fine" data-id="${esc(f.id)}" data-focus="social" aria-label="${esc(aria)}">${label}</button>`;
 }
 /* Må jeg rette bøden? Giveren mens den venter; bøderådet også når den er godkendt (ikke egne, ikke under indsigelse). */
 const canEdit = (f) => f.status === 'pending' ? (f.proposer_id === me().id || me().can_council)
@@ -583,17 +583,21 @@ function fineCard(f, opts = {}) {
   const tap = !opts.inSheet && opts.actions !== false;
   // Hvem der godkendte/afviste/slettede, og noten, vises kun inde i bøden (Tims ønske), ikke på kortene i listerne.
   const full = !tap;
+  // Fast layout (Tims ønske): beløb og stempel altid øverst til højre, knapper i én række, links og reaktioner nederst.
+  const btns = actions.filter(a => !a.includes('class="linkbtn"')), links = actions.filter(a => a.includes('class="linkbtn"'));
+  const note = full ? [decided, esc(st.text)].filter(Boolean).join(' · ') : esc(st.text);
+  const foot = (tap ? socialBar(f) : '') + (links.length ? `<span class="slip-links">${links.join('')}</span>` : '');
   return `<article class="slip st-${st.key}${tap ? ' tap' : ''}" data-s="${esc(search)}"${tap ? ` data-act="open-fine" data-id="${esc(f.id)}"` : ''}>
-    <div class="slip-top"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">fik</span></div><div class="slip-amt">${kr(f.amount)}</div></div>
-    <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}
+    <div class="slip-head"><div class="slip-main"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">fik</span></div>
+      <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}</div>
+      <div class="slip-side"><div class="slip-amt">${kr(f.amount)}</div><span class="stamp ${st.key}">${st.stamp}</span></div></div>
     ${f.reason ? `<p class="slip-reason">${esc(f.reason)}</p>` : ''}
-    <div class="slip-meta"><span>${given}${happened}</span><span class="stamp ${st.key}">${st.stamp}</span></div>
-    ${full ? (st.text || decided ? `<p class="slip-note">${[decided, esc(st.text)].filter(Boolean).join(' · ')}${f.decision_note ? `<br>Note: ${esc(f.decision_note)}` : ''}</p>` : '')
-      : st.text ? `<p class="slip-note">${esc(st.text)}</p>` : ''}
+    <p class="slip-meta">${given}${happened}</p>
+    ${note || (full && f.decision_note) ? `<p class="slip-note">${note}${full && f.decision_note ? `${note ? '<br>' : ''}Note: ${esc(f.decision_note)}` : ''}</p>` : ''}
     ${st.key === 'partial' ? `<div class="progress" aria-hidden="true"><i style="width:${pct}%"></i></div>` : ''}
     ${objBlock(f)}
-    ${actions.length ? `<div class="btn-row">${actions.join('')}</div>` : ''}
-    ${tap ? socialBar(f) : ''}</article>`;
+    ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
+    ${foot ? `<div class="slip-foot">${foot}</div>` : ''}</article>`;
 }
 
 /* ---------- Giv bøde ---------- */

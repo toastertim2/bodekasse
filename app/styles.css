@@ -559,3 +559,19 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
   background: transparent; color: var(--ink); font: 800 15px/1.2 var(--font); text-align: left; cursor: pointer; }
 .ment-opt:hover, .ment-opt:focus-visible { background: var(--soft); }
 .ment-opt .av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--green-soft); color: var(--green); font: 900 12px/1 var(--font); }
+
+/* v1.11.1: fast layout på bødekortene – beløb og stempel altid øverst til højre, ens afstande */
+.slip-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: start; }
+.slip-main { min-width: 0; }
+.slip-side { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; padding-top: 1px; }
+.slip-side .stamp { margin: 0; }
+.slip-title { overflow-wrap: anywhere; }
+.slip-meta { display: block; margin-top: 6px; }
+.slip-note { margin-top: 2px; }
+.slip-reason { margin: 7px 0 0; }
+.slip .progress { margin-top: 6px; }
+.slip .btn-row { margin-top: 10px; }
+.slip-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 10px; min-height: 32px; }
+.slip-links { display: inline-flex; flex-wrap: wrap; gap: 0 14px; margin-left: auto; }
+.slip-links .linkbtn { padding: 4px 0; font-size: 13.5px; white-space: nowrap; }
+.slip-foot > .slip-links:first-child { margin-left: 0; }
