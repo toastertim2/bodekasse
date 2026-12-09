@@ -578,7 +578,7 @@ await ip.click('#push-sec [data-act=ios-guide]'); await ip.waitForSelector('#ios
 assert.equal(await ip.$('.sheet-wrap:not([hidden]) .sheet'), null, 'arket lukkes, så vejledningen kan ses');
 const i26 = await iphone(UA.safari26);
 assert.equal(await i26.getAttribute('.iosg', 'class'), 'iosg arrow ned hojre');
-assert.match(await i26.textContent('.iosg'), /•••.*Åbn som webapp/s);
+assert.match(await i26.textContent('.iosg'), /•••.*Slå Åbn som webapp til/s);
 const ic = await iphone(UA.chrome);
 assert.equal(await ic.getAttribute('.iosg', 'class'), 'iosg arrow op hojre');
 assert.match(await ic.textContent('.iosg'), /adresselinjen/);
