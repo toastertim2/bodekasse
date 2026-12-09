@@ -532,11 +532,17 @@ test('push: telefoner gemmes, og de rigtige får besked', async () => {
   assert.match(call1.url, /functions\/v1\/send-push$/);
   assert.equal(call1.headers['x-push-secret'], (await q('select trigger_secret from bk.push_config'))[0].trigger_secret);
 
-  // Godkendt -> modtageren og den, der foreslog
+  // Standardvalg: bøder og indsigelser til; betalinger, kommentarer og egne forslag fra
+  const prefs = (await call(U.Anders, 'push_info')).prefs;
+  assert.deepEqual([prefs.boede, prefs.indsigelse, prefs.betaling, prefs.kommentar, prefs.givet], [true, true, false, false, false]);
+  // Godkendt -> modtageren (forslagsstilleren har ikke slået "givet" til)
   await q('truncate bk.push_queue');
   await call(U.Mette, 'decide_fine', { p_id: f, p_approve: true });
   box = await inbox();
-  assert.deepEqual(box.map(r => [first(r.name), r.title]).sort(), [['Anders', 'Din bøde er godkendt'], ['Kasper', 'Du har fået en bøde']]);
+  assert.deepEqual(box.map(r => [first(r.name), r.title]).sort(), [['Kasper', 'Du har fået en bøde']]);
+  for (const n of ['Anders', 'Mette', 'Kasper']) await call(U[n], 'save_push_prefs', { p_prefs: { kommentar: true, betaling: true, givet: true, ukendt: true, boede: 'ja' } });
+  const saved = (await q('select push_prefs from bk.profiles where id = $1', [U.Anders]))[0].push_prefs;
+  assert.deepEqual(saved, { kommentar: true, betaling: true, givet: true }, 'kun kendte slags og sand/falsk gemmes');
   assert.equal(box.find(r => r.name === 'Kasper').url, `#boede-${f}`);
 
   // Indsigelse -> rådet (ikke modtager/giver) og giveren; afgørelse -> den, der gjorde indsigelse
@@ -567,6 +573,13 @@ test('push: telefoner gemmes, og de rigtige får besked', async () => {
   const pid = pay ?? (await q(`select id from bk.payments where user_id = $1 and status = 'reported' order by id desc limit 1`, [U.Anders]))[0].id;
   await call(U.Kasper, 'handle_payment', { p_id: pid, p_confirm: true, p_amount: 25, p_note: '' });
   assert.deepEqual((await inbox()).map(r => [first(r.name), r.title]), [['Anders', 'Betalingen er modtaget']]);
+
+  // Slår man bøder fra, får man ingen besked om dem
+  await call(U.Kasper, 'save_push_prefs', { p_prefs: { boede: false } });
+  await q('truncate bk.push_queue');
+  await give(U.Tim, U.Kasper, 'Ingen besked');
+  assert.deepEqual((await q('select title from bk.push_queue where sent_at is null')).map(r => r.title), [], 'givet og godkendt med det samme: ingen besked til bøderådet');
+  await call(U.Kasper, 'save_push_prefs', { p_prefs: { boede: true } });
 
   // Slået fra -> ingen besked; prøvebesked
   await call(U.Anders, 'drop_push_sub', { p_endpoint: sub('Anders').p_endpoint });

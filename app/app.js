@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -872,7 +872,7 @@ function viewLog() {
 const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext;
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const pushState = { key: null, devices: 0, sub: null, checked: false };
+const pushState = { key: null, devices: 0, sub: null, checked: false, prefs: {} };
 const b64ToBytes = (v) => { const p = '='.repeat((4 - v.length % 4) % 4); const b = atob((v + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
 async function saveSub(sub) {
   const j = sub.toJSON();
@@ -884,7 +884,7 @@ async function pushCheck() {
   pushState.checked = true;
   try {
     const info = await api('push_info');
-    pushState.key = info.key; pushState.devices = info.devices;
+    pushState.key = info.key; pushState.devices = info.devices; pushState.prefs = info.prefs || {};
     const reg = await navigator.serviceWorker.getRegistration();
     pushState.sub = reg ? await reg.pushManager.getSubscription() : null;
     if (pushState.sub && Notification.permission === 'granted') await saveSub(pushState.sub);
@@ -895,7 +895,7 @@ async function pushEnable() {
   if (!pushOK()) throw new AppError(isIOS() && !isStandalone() ? 'På iPhone skal du først lægge appen på hjemmeskærmen og åbne den derfra.' : 'Din browser kan ikke vise notifikationer.');
   const perm = await Notification.requestPermission();   // skal komme først, mens trykket "gælder"
   if (perm !== 'granted') throw new AppError('Du skal tillade notifikationer. Det kan du ændre i telefonens indstillinger.');
-  if (!pushState.key) pushState.key = (await api('push_info')).key;
+  if (!pushState.key) { const info = await api('push_info'); pushState.key = info.key; pushState.prefs = info.prefs || {}; }
   if (!pushState.key) throw new AppError('Notifikationer er ikke helt klar endnu. Prøv igen om lidt.');
   const reg = await navigator.serviceWorker.register('sw.js');
   await navigator.serviceWorker.ready;
@@ -921,11 +921,25 @@ function pushSection() {
     ? '<p class="small">På iPhone kan du få notifikationer, når appen ligger på hjemmeskærmen. Tryk på Del-knappen i Safari, vælg "Føj til hjemmeskærm", og åbn appen derfra.</p>'
     : '<p class="small">Din browser kan ikke vise notifikationer. Prøv Chrome eller Safari på telefonen.</p>';
   else if (Notification.permission === 'denied') body = '<p class="small">Notifikationer er blokeret. Slå dem til for appen i telefonens indstillinger, og prøv igen.</p>';
-  else if (pushOn()) body = `<p class="small">Slået til på denne telefon. Du får besked, når du får en bøde, når nogen skriver om dine bøder, og dagen før d. 1., hvis du skylder.${me().can_council ? ' Som bøderåd får du også besked om nye forslag.' : ''}${me().can_elder ? ' Som ældsteråd får du besked om nye indsigelser.' : ''}${me().is_cashier ? ' Som kasserer får du besked om nye betalinger.' : ''}</p>
+  else if (pushOn()) body = `<p class="small">Slået til på denne telefon. Vælg, hvad du vil have besked om:</p>
+    <div class="switches prefs">${pushKinds().map(([k, t, d]) => `<label class="check"><input type="checkbox" data-pref="${k}" ${pushState.prefs[k] !== false ? 'checked' : ''}><span><b>${t}</b><br><span class="small muted">${d}</span></span></label>`).join('')}</div>
     <div class="btn-row"><button class="btn ghost" data-act="push-test">Send en prøvebesked</button><button class="btn ghost" data-act="push-off">Slå fra</button></div>`;
   else body = `<p class="small">Få besked på telefonen, når du får en bøde, når nogen skriver om dine bøder, og dagen før d. 1., hvis du skylder.</p>
     <button class="btn primary block" data-act="push-on">Slå notifikationer til</button>`;
   return `<section class="sec" id="push-sec"><div class="sec-h"><h2>Notifikationer</h2></div>${body}<p class="err" hidden></p></section>`;
+}
+/* De slags beskeder, man kan vælge. Rollerne bestemmer, hvilke man ser. */
+function pushKinds() {
+  const k = [['boede', 'Bøder til dig', 'Når du får en bøde, eller en af dine bøder bliver fjernet.'],
+    ['indsigelse', 'Indsigelser', `Svar på dine indsigelser og indsigelser mod bøder, du har givet.${me().can_elder ? ' Også nye indsigelser, som ældsterådet skal afgøre.' : ''}`],
+    ['paamindelse', 'Påmindelse om at betale', 'Dagen før d. 1., hvis du skylder penge.'],
+    ['betaling', 'Betaling tjekket', 'Når kassereren har tjekket din betaling.'],
+    ['kommentar', 'Kommentarer', 'Når nogen skriver om en bøde, du har fået, givet eller kommenteret.'],
+    ['givet', 'Bøder du har givet', 'Når dit forslag bliver godkendt eller afvist.']];
+  if (me().can_council) k.push(['forslag', 'Nye forslag', 'Forslag, som bøderådet skal godkende.']);
+  if (me().is_cashier || me().is_admin) k.push(['kasse', 'Nye betalinger', 'Betalinger, som kassereren skal tjekke.']);
+  if (me().is_admin) k.push(['fjernet', 'Slettede bøder', 'Når en anden end giveren sletter en bøde.']);
+  return k;
 }
 function pushTip() {
   if (!pushOK() || !pushState.checked || pushOn() || Notification.permission !== 'default' || store.get('tip-push') === 'luk') return '';
@@ -1286,7 +1300,13 @@ document.addEventListener('input', (ev) => {
     if (k === 'approve') { const b = $('form[data-form=give] button[type=submit]'); if (b) b.textContent = el.checked ? 'Giv bøden' : 'Send forslag til bøderådet'; }
   }
 });
-document.addEventListener('change', (ev) => { if (ev.target.dataset.draft === 'approve') ev.target.dispatchEvent(new Event('input', { bubbles: true })); });
+document.addEventListener('change', (ev) => {
+  const k = ev.target.dataset && ev.target.dataset.pref;
+  if (k) {
+    const on = ev.target.checked; pushState.prefs[k] = on;
+    api('save_push_prefs', { p_prefs: { [k]: on } }).then(() => toast('Gemt')).catch(e => { ev.target.checked = !on; pushState.prefs[k] = !on; toast(e.message, 'err'); });
+    return;
+  } if (ev.target.dataset.draft === 'approve') ev.target.dispatchEvent(new Event('input', { bubbles: true })); });
 document.addEventListener('focusout', (ev) => {
   const el = ev.target;
   if (el.dataset && el.dataset.actBlur === 'check-code') checkCode(el.value);

@@ -526,6 +526,24 @@ await tim.goto(`${BASE}/#boede-${linkFine}`); await tim.reload();
 await tim.waitForSelector('.sheet .slip');
 assert.match(await tim.textContent('.sheet'), /Radioen lå i bilen/);
 assert.equal(await tim.evaluate(() => location.hash), '#boeder');
+// Valg af notifikationer (telefonen lader som om, den allerede har sagt ja)
+const mp = await phone('MettePush');
+await mp.context().addInitScript(() => {
+  const fake = { endpoint: 'https://push.example.com/mette', toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } }; }, unsubscribe: async () => true };
+  Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
+  navigator.serviceWorker.getRegistration = async () => ({ pushManager: { getSubscription: async () => fake } });
+});
+await mp.goto(BASE); await mp.fill('input[name=email]', 'mette@test.dk'); await mp.fill('input[name=password]', 'hemmelig123');
+await mp.click('form[data-form=login] button[type=submit]'); await mp.waitForSelector('.balance');
+await mp.waitForTimeout(500);
+await mp.click('.me-btn'); await mp.waitForSelector('#push-sec .prefs');
+const prefBoxes = await mp.$$eval('#push-sec [data-pref]', bs => bs.map(b => [b.dataset.pref, b.checked]));
+assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true }, JSON.stringify(prefBoxes));
+await mp.check('#push-sec [data-pref=kommentar]');
+await mp.waitForSelector('.toast.show');
+assert.equal((await db.query(`select push_prefs->>'kommentar' k from bk.profiles where name = 'Mette K'`)).rows[0].k, 'true');
+assert.equal((await db.query(`select count(*)::int n from bk.push_subs s join bk.profiles p on p.id = s.user_id where p.name = 'Mette K' and s.active`)).rows[0].n, 1, 'telefonen er gemt igen efter login');
+await shot(mp, 'push-valg');
 step(`Push: indstilling i profilen (${pushOkNow ? 'telefonen blev tilmeldt' : 'testbrowseren har ingen push-tjeneste'}), og links åbner bøden`);
 
 console.log('Konsolfejl:', errors.length ? errors : 'ingen');

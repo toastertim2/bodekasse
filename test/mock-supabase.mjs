@@ -107,7 +107,7 @@ async function handleRpc(req, res, url) {
   if (!/^[a-z_]+$/.test(fn)) return send(res, 404, { code: 'PGRST202', message: 'not found' });
   const args = await readBody(req);
   const keys = Object.keys(args);
-  if (!keys.every(k => /^p_[a-z_]+$/.test(k))) return send(res, 400, { code: 'PGRST', message: 'bad args' });
+  if (!keys.every(k => /^p_[a-z0-9_]+$/.test(k))) return send(res, 400, { code: 'PGRST', message: 'bad args' });
   const claims = verify((req.headers.authorization || '').replace(/^Bearer /i, ''));
   const c = await pool.connect();
   try {
@@ -120,6 +120,7 @@ async function handleRpc(req, res, url) {
     return send(res, 200, JSON.stringify(r.rows[0].r ?? null));
   } catch (e) {
     await c.query('rollback').catch(() => {});
+    if (process.env.MOCK_LOG) console.error('rpc-fejl', fn, e.code, e.message);
     const status = e.code === '28000' ? 403 : e.code === '42501' ? (claims ? 403 : 401) : e.code === '42883' ? 404 : 400;
     return send(res, status, { code: e.code, message: e.message, details: null, hint: null });
   } finally { c.release(); }
