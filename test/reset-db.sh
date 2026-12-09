@@ -11,3 +11,4 @@ run test/scaffold.sql
 run supabase/migrations/001_bodekasse.sql
 if [ "$1" = "rigtig" ]; then run supabase/migrations/002_boedeliste.sql; else run test/fixtures-examples.sql; fi
 run supabase/migrations/003_tims_svar.sql
+run supabase/migrations/005_kasserer.sql

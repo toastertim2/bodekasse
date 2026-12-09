@@ -193,11 +193,12 @@ test('betaling: meld betalt, kassereren bekræfter, ikke sin egen', async () => 
   s = await call(U.Mette, 'app_state');
   me = s.people.find(p => p.id === U.Mette);
   assert.deepEqual([me.balance, me.paid, me.reported], [0, 60, 0]);
-  // Kassereren kan ikke bekræfte sin egen
+  // Kassereren må bekræfte og registrere sin egen betaling (der er kun én kasserer)
   const own = await call(U.Kasper, 'report_payment', { p_amount: 20 });
-  await rejects(call(U.Kasper, 'handle_payment', { p_id: own, p_confirm: true }), /egen betaling/);
-  await rejects(call(U.Kasper, 'register_payment', { p_user: U.Kasper, p_amount: 20, p_method: 'kontant' }), /egen betaling/);
-  await call(U.Tim, 'handle_payment', { p_id: own, p_confirm: false, p_note: 'Ikke modtaget' });
+  await call(U.Kasper, 'handle_payment', { p_id: own, p_confirm: false, p_note: 'Ikke modtaget' });
+  const ownCash = await call(U.Kasper, 'register_payment', { p_user: U.Kasper, p_amount: 20, p_method: 'kontant' });
+  await call(U.Kasper, 'cancel_payment', { p_id: ownCash, p_note: 'Prøve' });
+  assert.deepEqual((await q('select status from bk.payments where id in ($1, $2) order by id', [own, ownCash])).map(r => r.status), ['rejected', 'cancelled']);
   // Kontant registreret af kasserer
   const cash = await call(U.Kasper, 'register_payment', { p_user: U.Anders, p_amount: 30, p_method: 'kontant', p_note: 'Mønter' });
   await rejects(call(U.Kasper, 'register_payment', { p_user: U.Anders, p_amount: 30, p_method: 'bitcoin' }), /Ukendt/);

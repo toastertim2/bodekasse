@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -120,7 +120,7 @@ const mePerson = () => P.get(S.me.id) || {};
 const canDecide = (f) => me().can_council && f.status === 'pending';
 const canAnnul = (f) => me().can_council && f.status === 'approved' && f.recipient_id !== me().id;
 const toDecide = () => S.fines.filter(canDecide);
-const toConfirm = () => me().can_cash ? S.payments.filter(x => x.status === 'reported' && x.user_id !== me().id) : [];
+const toConfirm = () => me().can_cash ? S.payments.filter(x => x.status === 'reported') : [];
 const activePeople = () => S.people.filter(p => p.active);
 const hasRoles = () => me().can_council || me().can_cash || me().is_admin;
 function fineState(f) {
@@ -524,13 +524,13 @@ function viewCash() {
   const total = S.people.reduce((s, p) => s + (p.paid || 0), 0);
   const out = S.people.reduce((s, p) => s + Math.max(0, p.balance || 0), 0);
   const wait = waiting.reduce((s, x) => s + x.amount, 0);
-  return `<h1 class="page-title">Kassen</h1><p class="lead">Sammenlign med MobilePay Box, og bekræft det, der er kommet ind. Du kan ikke bekræfte din egen betaling.</p>
+  return `<h1 class="page-title">Kassen</h1><p class="lead">Sammenlign med MobilePay Box, og bekræft det, der er kommet ind. Det gælder også dine egne betalinger.</p>
     <div class="stats"><div class="stat"><span>Udestående</span><b>${kr(out)}</b></div><div class="stat"><span>Indbetalt</span><b>${kr(total)}</b></div><div class="stat"><span>Venter</span><b>${kr(wait)}</b></div></div>
     <button class="btn primary block" data-act="register-pay">Registrér en betaling</button>
     <section class="sec"><div class="sec-h"><h2>Skal bekræftes (${waiting.length})</h2></div>
       ${waiting.length ? `<div class="rows">${waiting.map(x => `<div class="row" style="cursor:default"><span class="av">${esc(initials(nm(x.user_id)))}</span>
         <span class="grow"><span class="t">${esc(nm(x.user_id))} · ${kr(x.amount)}</span><span class="s">${esc(fmtWhen(x.created_at))}${x.note ? ' · ' + esc(x.note) : ''}</span></span>
-        ${x.user_id === me().id ? '<span class="s">En anden skal bekræfte</span>' : `<button class="btn ok sm" data-act="handle-pay" data-id="${esc(x.id)}">Tjek</button>`}</div>`).join('')}</div>`
+        <button class="btn ok sm" data-act="handle-pay" data-id="${esc(x.id)}">Tjek</button></div>`).join('')}</div>`
       : '<p class="empty">Ingen betalinger venter.</p>'}</section>
     ${handled.length ? `<section class="sec"><div class="sec-h"><h2>Seneste betalinger</h2></div><div class="rows">${handled.map(x => payRow(x, false)).join('')}</div>
       <p class="small muted" style="margin-top:8px">Tryk på en person under Saldo for at se alle deres betalinger eller fortryde en.</p></section>` : ''}`;
@@ -725,7 +725,7 @@ function sheetHandlePay(x) {
       <div class="btn-row"><button class="btn ok" type="submit" data-ok="1">Modtaget</button><button class="btn danger" type="submit" data-ok="0">Ikke modtaget</button></div></form>`);
 }
 function sheetRegisterPay(userId) {
-  const people = S.people.filter(p => p.id !== me().id && (p.active || p.balance));
+  const people = S.people.filter(p => p.active || p.balance);
   openSheet('register-pay', 'Registrér en betaling', `<p class="lead">Til kontanter, eller hvis nogen har betalt uden at melde det i appen. Betalingen tæller med det samme.</p>
     <form data-form="register-pay" novalidate>
       <label class="field"><span>Hvem har betalt?</span><select class="inp" name="user"><option value="">Vælg person</option>${people.map(p => `<option value="${esc(p.id)}" ${p.id === userId ? 'selected' : ''}>${esc(p.name)}${p.balance > 0 ? ` (skylder ${kr(p.balance)})` : ''}</option>`).join('')}</select></label>
@@ -761,10 +761,10 @@ function sheetPerson(id) {
   }
   openSheet('person', p.name, `<p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p>
     <div class="stats" style="margin-top:12px"><div class="stat"><span>${p.balance < 0 ? 'Til gode' : 'Skylder'}</span><b>${kr(Math.abs(p.balance || 0))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(p.paid)}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(p.fined)}</b></div></div>
-    ${me().can_cash && !isMe ? `<button class="btn primary block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${esc(p.name.split(' ')[0])}</button>` : ''}
+    ${me().can_cash ? `<button class="btn primary block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${isMe ? 'dig selv' : esc(p.name.split(' ')[0])}</button>` : ''}
     ${admin}
     <section class="sec"><div class="sec-h"><h2>Bøder (${fines.length})</h2></div>${fines.length ? `<div class="list">${fines.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen bøder.</p>'}</section>
-    ${pays.length ? `<section class="sec"><div class="sec-h"><h2>Betalinger</h2></div><div class="rows">${pays.map(x => payRow(x, false).replace('</div>', '') + (me().can_cash && !isMe && x.status === 'confirmed' ? `<button class="btn ghost sm" data-act="cancel-pay" data-id="${esc(x.id)}">Fortryd</button>` : '') + '</div>').join('')}</div></section>` : ''}`);
+    ${pays.length ? `<section class="sec"><div class="sec-h"><h2>Betalinger</h2></div><div class="rows">${pays.map(x => payRow(x, false).replace('</div>', '') + (me().can_cash && x.status === 'confirmed' ? `<button class="btn ghost sm" data-act="cancel-pay" data-id="${esc(x.id)}">Fortryd</button>` : '') + '</div>').join('')}</div></section>` : ''}`);
 }
 function sheetResetPw(id) {
   const p = P.get(id), code = newTempPassword();
