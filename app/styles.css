@@ -32,6 +32,7 @@ LAYOUT  Én kolonne til telefonen, faneblade i bunden, ark der glider op nedefra
   --sun: #ffcc00; --sun-soft: #fff3c4; --on-sun: #002f63;
   --sky: #1d8fd1;
   --amber: #855800; --amber-soft: #fff0c7; --grey: #6f7d72;
+  --orange: #c24f00; --orange-soft: #ffe4cc;
   --shadow: 0 1px 2px rgba(0,47,99,.07), 0 6px 18px rgba(0,47,99,.08);
   --font: "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --tabh: 66px; --bar-top: #70cc3a; --bar-bot: #48ae0d; --bar: linear-gradient(180deg, var(--bar-top), var(--bar-bot)); --bar-ink: #ffffff;
@@ -45,6 +46,7 @@ LAYOUT  Én kolonne til telefonen, faneblade i bunden, ark der glider op nedefra
     --sun: #ffd34d; --sun-soft: #3a3114; --on-sun: #002f63;
     --sky: #5bb8ec;
     --amber: #ffc94d; --amber-soft: #3a2f10; --grey: #8fa093;
+    --orange: #ff9a4d; --orange-soft: #3d2410;
     --shadow: 0 1px 2px rgba(0,0,0,.35);
   }
 }
@@ -211,8 +213,8 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .stamp { display: inline-block; margin-left: auto; padding: 3px 10px 2px; border: 2.5px solid currentColor; border-radius: 8px; font: 900 13px/1.2 var(--font);
   text-transform: uppercase; letter-spacing: .05em; transform: rotate(-3deg); white-space: nowrap; }
 .stamp.pending { color: var(--amber); background: var(--amber-soft); }
-.stamp.approved { color: var(--red); background: var(--red-soft); }
-.stamp.partial { color: var(--red); background: var(--red-soft); }
+.stamp.approved { color: var(--orange); background: var(--orange-soft); }
+.stamp.partial { color: var(--orange); background: var(--orange-soft); }
 .stamp.paid { color: var(--green); background: var(--green-soft); }
 .stamp.rejected, .stamp.withdrawn, .stamp.annulled { color: var(--grey); }
 .stamp.deleted { color: var(--red); background: var(--red-soft); }
@@ -426,3 +428,38 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .king b { display: block; font-size: 18px; }
 .king .s { display: block; font-size: 14px; color: var(--muted); }
 .king .num { font: 900 20px/1 var(--font); white-space: nowrap; }
+
+/* ---------- Profilbilleder ---------- */
+.av.pic, .me-av.pic { padding: 0; overflow: hidden; background: var(--soft); }
+.av img, .me-av img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
+.me-av { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; }
+.av.big { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--green-soft); color: var(--green); font: 900 16px/1 var(--font); }
+.av.huge { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--green-soft); color: var(--green); font: 900 28px/1 var(--font); box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--line); }
+.row.rank .av { width: 36px; height: 36px; font-size: 13px; }
+.av-edit { display: flex; align-items: center; gap: 16px; }
+.btn-col { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.file-btn { cursor: pointer; }
+.who-head { display: flex; align-items: center; gap: 14px; }
+.who-head p { margin: 2px 0; }
+.king-av { position: relative; flex: none; }
+.king-av .crown { position: absolute; top: -14px; left: -8px; transform: rotate(-18deg); }
+.king-av .crown svg { width: 28px; height: 28px; }
+
+/* ---------- Bødehistorik ---------- */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.fact { padding: 10px 12px; border-radius: 14px; background: var(--card); border: 1.5px solid var(--line); }
+.fact span { display: block; font-size: 13px; color: var(--muted); font-weight: 800; }
+.fact b { display: block; font-size: 17px; line-height: 1.2; overflow-wrap: anywhere; }
+.fact small { display: block; font-size: 13px; color: var(--muted); font-weight: 700; }
+.month-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 18px; margin: 18px 0 8px; }
+.month-h span { font-size: 14px; color: var(--muted); font-weight: 700; }
+
+/* ---------- Søgning og filtre på Bøder ---------- */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: -4px 0 12px; }
+.filters .sel { display: block; }
+.filters select { width: 100%; font-size: 16px; padding: 8px 28px 8px 10px; min-height: 44px; text-overflow: ellipsis; }
+.filters select.on { border-color: var(--green); background-color: var(--green-soft); font-weight: 800; }
+@media (max-width: 420px) { .filters { grid-template-columns: 1fr 1fr; } .filters .sel:first-child { grid-column: 1 / -1; } }
+.result-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 800; color: var(--muted); }
+.me-btn { padding: 0; overflow: hidden; }

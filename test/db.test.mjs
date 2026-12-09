@@ -609,3 +609,26 @@ test('påmindelse dagen før d. 1. til dem, der skylder', async () => {
     await q(`create or replace function bk.today() returns date language sql stable set search_path = '' as $$ select (now() at time zone 'Europe/Copenhagen')::date $$`);
   }
 });
+
+test('profilbilleder: gem, hent kun nye, fjern', async () => {
+  const img = 'data:image/jpeg;base64,' + 'A'.repeat(400) + '==';
+  await rejects(call(null, 'save_avatar', { p_data: img }), /permission denied|logget ind/);
+  await rejects(call(U.Anders, 'save_avatar', { p_data: 'data:image/png;base64,AAAA' }), /kunne ikke gemmes/);
+  await rejects(call(U.Anders, 'save_avatar', { p_data: 'data:image/jpeg;base64,AA"><script>' }), /kunne ikke gemmes/);
+  await rejects(call(U.Anders, 'save_avatar', { p_data: 'data:image/jpeg;base64,' + 'A'.repeat(60001) }), /kunne ikke gemmes/);
+  await call(U.Anders, 'save_avatar', { p_data: img });
+  let r = await call(U.Mette, 'avatars', { p_known: JSON.stringify({}) });
+  assert.equal(r.data[U.Anders], img, 'andre kan se billedet');
+  const v = r.versions[U.Anders];
+  r = await call(U.Mette, 'avatars', { p_known: JSON.stringify({ [U.Anders]: v }) });
+  assert.deepEqual(r.data, {}, 'kendte billeder sendes ikke igen');
+  assert.equal(r.versions[U.Anders], v);
+  await rejects(call(U.Mette, 'admin_clear_avatar', { p_user: U.Anders }), /Kun en administrator/);
+  await call(U.Tim, 'admin_clear_avatar', { p_user: U.Anders });
+  r = await call(U.Mette, 'avatars', { p_known: JSON.stringify({ [U.Anders]: v }) });
+  assert.equal(r.versions[U.Anders], undefined, 'fjernet billede forsvinder');
+  await call(U.Anders, 'save_avatar', { p_data: img });
+  await call(U.Anders, 'save_avatar', { p_data: null });
+  r = await call(U.Mette, 'avatars', {});
+  assert.equal(r.versions[U.Anders], undefined, 'man kan selv fjerne sit billede');
+});

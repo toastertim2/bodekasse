@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.7';
+const VERSION = '1.9.8';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -37,6 +37,11 @@ function fmtDate(s) {
 const fmtWhen = (ts) => ts ? `${fmtDate(localISO(new Date(ts)))} kl. ${dfTime.format(new Date(ts))}` : '';
 const sameMinute = (a, b) => a && b && Math.abs(new Date(a) - new Date(b)) < 60000;
 const initials = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+/* Profilbilleder: små JPEG-billeder, som telefonen husker (bk.av), så de kun hentes, når de ændres. */
+let AVATARS = (() => { try { return JSON.parse(localStorage.getItem('bk.av') || '{}') || {}; } catch { return {}; } })();
+const AV_OK = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const avSrc = (id) => { const x = AVATARS[id]; return x && AV_OK.test(x.d) ? x.d : ''; };
+const avatar = (id, name, cls = 'av') => { const src = avSrc(id); return `<span class="${cls}${src ? ' pic' : ''}">${src ? `<img src="${src}" alt="">` : esc(initials(name || nm(id)))}</span>`; };
 const nm = (id) => (P.get(id) || {}).name || 'Ukendt';
 const areaName = (id) => (A.get(String(id)) || {}).name || '';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -106,6 +111,7 @@ async function load(opts = {}) {
     if (opts.quiet && busyUI()) dirty = true; else render();
     if (S.me.must_change_password && !ui.pwAsked) { ui.pwAsked = true; sheetChangePassword(true); }
     pushCheck();
+    syncAvatars();
   } catch (e) {
     if (e.auth) {
       if (/deaktiveret/i.test(e.message)) renderMessage('Din bruger er deaktiveret', e.message, true);
@@ -230,7 +236,7 @@ function fixRows() {
 }
 function header() {
   return `<header class="top awning"><div class="top-in"><a class="brand" href="#hjem">${LOGO}<span>${APP_NAME}</span></a>
-    <button class="me-btn" data-act="profile" aria-label="Min profil">${esc(initials(me().name))}</button></div></header>`;
+    <button class="me-btn" data-act="profile" aria-label="Min profil">${avatar(me().id, me().name, "me-av")}</button></div></header>`;
 }
 function tabbar() {
   const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Brugere']];
@@ -629,15 +635,42 @@ function filterFines(key) {
     }
   });
 }
+/* Søgning og filtre på Bøder: tekst, person (fik bøden), bødetype og periode. */
+const fineQuery = () => ({ q: lc(ui.fq || '').trim(), who: ui.fwho || '', type: ui.ftype || '', period: ui.fperiod || 'alt' });
+function applyFineQuery(list) {
+  const { q, who, type, period } = fineQuery();
+  const [a, b] = periodRange(period);
+  return list.filter(f => (!who || f.recipient_id === who)
+    && (!type || f.title === type)
+    && (!a || new Date(f.created_at) >= a) && (!b || new Date(f.created_at) < b)
+    && (!q || lc([f.title, f.reason, f.decision_note, nm(f.recipient_id), f.proposer_id ? nm(f.proposer_id) : ''].join(' ')).includes(q)));
+}
+function fineResults(list) {
+  const fq = fineQuery(), active = fq.q || fq.who || fq.type || fq.period !== 'alt';
+  const sum = list.filter(f => f.status === 'approved').reduce((t, f) => t + f.amount, 0);
+  return `${active ? `<p class="result-line">${list.length ? `${nBoeder(list.length)}${sum ? ` · ${kr(sum)} godkendt` : ''}` : 'Ingen bøder passer'}<button class="linkbtn" data-act="fines-reset">Nulstil</button></p>` : ''}
+    ${list.length ? `<div class="list" id="fine-list">${list.slice(0, ui.limit).map(f => fineCard(f)).join('')}</div>
+      ${list.length > ui.limit ? `<div class="btn-row"><button class="btn ghost block" data-act="more">Vis flere (${list.length - ui.limit} til)</button></div>` : ''}`
+      : active ? '' : '<p class="empty">Ingen bøder her.</p>'}`;
+}
+function fineFilters() {
+  const fq = fineQuery();
+  const people = S.people.filter(p => p.active || S.fines.some(f => f.recipient_id === p.id));
+  const types = [...new Set(S.fines.map(f => f.title))].sort(coll.compare);
+  const sel = (key, label, opts, val) => `<label class="sel"><span class="vh">${label}</span><select class="inp${val ? ' on' : ''}" data-ff="${key}" aria-label="${label}">${opts.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(val) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  return `<div class="filters">
+    ${sel('fwho', 'Person', [['', 'Alle personer'], ...people.map(p => [p.id, p.name])], fq.who)}
+    ${sel('ftype', 'Bødetype', [['', 'Alle bødetyper'], ...types.map(t => [t, t])], fq.type)}
+    ${sel('fperiod', 'Periode', PERIODS.slice().reverse().map(([k, l]) => [k, k === 'alt' ? 'Hele perioden' : l]), fq.period === 'alt' ? '' : fq.period)}</div>`;
+}
 function viewFines() {
-  const list = filterFines(ui.filter);
+  const list = applyFineQuery(filterFines(ui.filter));
   const counts = { afventer: filterFines('afventer').length, indsigelse: S.fines.filter(objPending).length };
   return `<h1 class="page-title">Bøder</h1><p class="lead">Alle bøder, også dem der venter på bøderådet.</p>${payAllBar()}
     <div class="chips" role="tablist">${FILTERS.filter(([k]) => k !== 'indsigelse' || (S.objections || []).length || ui.filter === k).map(([k, l]) => `<button class="chip${ui.filter === k ? ' on' : ''}" data-act="filter" data-f="${k}">${l}${counts[k] ? ` <span class="n">${counts[k]}</span>` : ''}</button>`).join('')}</div>
-    <input class="inp search" type="search" placeholder="Søg navn, bøde eller tekst" data-filter="#fine-list" aria-label="Søg i bøderne">
-    ${list.length ? `<div class="list" id="fine-list">${list.slice(0, ui.limit).map(f => fineCard(f)).join('')}</div>
-      ${list.length > ui.limit ? `<div class="btn-row"><button class="btn ghost block" data-act="more">Vis flere (${list.length - ui.limit} til)</button></div>` : ''}`
-      : '<p class="empty">Ingen bøder her.</p>'}`;
+    <input class="inp search" type="search" placeholder="Søg navn, bøde eller tekst" data-fsearch value="${esc(ui.fq || '')}" aria-label="Søg i bøderne">
+    ${fineFilters()}
+    <div id="fine-results">${fineResults(list)}</div>`;
 }
 
 /* ---------- Saldo ---------- */
@@ -652,7 +685,7 @@ function viewSaldo() {
     ${areas.length ? `<div class="chips"><button class="chip${ui.saldoArea === 'alle' ? ' on' : ''}" data-act="saldo-area" data-a="alle">Alle</button>${areas.map(a => `<button class="chip${ui.saldoArea === String(a.id) ? ' on' : ''}" data-act="saldo-area" data-a="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>` : ''}
     <input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#saldo-list" aria-label="Søg efter navn">
     ${shown.length ? `<div class="rows" id="saldo-list">${shown.map(p => `<button class="row" data-act="person" data-id="${esc(p.id)}" data-s="${esc(lc(p.name))}">
-      <span class="av">${esc(initials(p.name))}</span><span class="grow"><span class="t">${esc(p.name)}${p.active ? '' : ' <span class="tag">Stoppet</span>'}</span>
+      ${avatar(p.id, p.name)}<span class="grow"><span class="t">${esc(p.name)}${p.active ? '' : ' <span class="tag">Stoppet</span>'}</span>
       <span class="s">Betalt ${kr(p.paid)} af ${kr(p.fined)}${p.reported ? ` · ${kr(p.reported)} venter` : ''}${p.area_id && ui.saldoArea === 'alle' ? ' · ' + esc(areaName(p.area_id)) : ''}</span><span class="roles">${roleTags(p) || '<span class="tag">Bruger</span>'}</span></span>
       <span class="r"><span class="num ${p.balance > 0 ? 'owe' : p.balance < 0 ? 'plus' : ''}">${kr(Math.abs(p.balance))}</span><span class="s">${p.balance > 0 ? 'skylder' : p.balance < 0 ? 'til gode' : 'skylder intet'}</span></span></button>`).join('')}</div>`
       : '<p class="empty">Ingen personer her.</p>'}`;
@@ -702,7 +735,7 @@ function rankList(rows, mine, label) {
   if (!rows.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
   const max = rows[0].sum, top = rows.slice(0, 10);
   const meIdx = rows.findIndex(r => r.k === mine);
-  const row = (r, i) => `<button class="row rank${r.k === mine ? ' me' : ''}" data-act="person" data-id="${esc(r.k)}">${rankNo(i)}
+  const row = (r, i) => `<button class="row rank${r.k === mine ? ' me' : ''}" data-act="person" data-id="${esc(r.k)}">${rankNo(i)}${avatar(r.k)}
     <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 ? ` <span class="tag sun">${label}</span>` : ''}</span><span class="s">${nBoeder(r.n)}</span>${meter(r.sum, max)}</span>
     <span class="r"><span class="num">${kr(r.sum)}</span></span></button>`;
   return `<div class="rows">${top.map(row).join('')}${meIdx >= 10 ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
@@ -754,7 +787,7 @@ function rankTeaser() {
   if (!kings.length) return '';
   const k = kings[0], mine = kings.findIndex(r => r.k === me().id);
   return `<section class="sec"><div class="sec-h"><h2>Månedens bødekonge</h2><a href="#saldo-rangliste">Se ranglisten</a></div>
-    <a class="king" href="#saldo-rangliste"><span class="crown" aria-hidden="true">${CROWN}</span><span class="grow"><b>${esc(nm(k.k))}</b><span class="s">${nBoeder(k.n)} i ${MONTHS[new Date().getMonth()]}${mine > 0 ? ` · du er nr. ${mine + 1}` : mine === 0 ? ' · det er dig' : ''}</span></span><span class="num">${kr(k.sum)}</span></a></section>`;
+    <a class="king" href="#saldo-rangliste"><span class="king-av">${avatar(k.k, nm(k.k), "av big")}<span class="crown" aria-hidden="true">${CROWN}</span></span><span class="grow"><b>${esc(nm(k.k))}</b><span class="s">${nBoeder(k.n)} i ${MONTHS[new Date().getMonth()]}${mine > 0 ? ` · du er nr. ${mine + 1}` : mine === 0 ? ' · det er dig' : ''}</span></span><span class="num">${kr(k.sum)}</span></a></section>`;
 }
 const CROWN = '<svg viewBox="0 0 24 24"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="#ffcc00" stroke="#002f63" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="15" r="1.6" fill="#d93a26"/></svg>';
 
@@ -1114,6 +1147,48 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
   if (e.data && e.data.type === 'open') { try { location.hash = new URL(e.data.url).hash || '#hjem'; } catch (_) { /* ignorér */ } }
 });
 
+/* ---------- Profilbilleder ---------- */
+async function syncAvatars() {
+  try {
+    const known = Object.fromEntries(Object.entries(AVATARS).map(([k, x]) => [k, x.v]));
+    const r = await api('avatars', { p_known: known });
+    let changed = false;
+    for (const id of Object.keys(AVATARS)) if (!r.versions[id]) { delete AVATARS[id]; changed = true; }
+    for (const [id, d] of Object.entries(r.data || {})) { AVATARS[id] = { v: r.versions[id], d }; changed = true; }
+    if (!changed) return;
+    try { localStorage.setItem('bk.av', JSON.stringify(AVATARS)); } catch (_) { /* fuld hukommelse: billederne hentes igen næste gang */ }
+    if (!busyUI()) render(); else dirty = true;
+    if (ui.sheetKind === 'profile') sheetProfile();
+  } catch (_) { /* billeder er en ekstra ting */ }
+}
+/* Skærer billedet til et firkantet udsnit fra midten og gør det lille (192 x 192). */
+async function shrinkImage(file) {
+  if (!file || !/^image\//.test(file.type || 'image/')) throw new AppError('Vælg et billede.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fail(new AppError('Billedet kunne ikke åbnes. Prøv et andet.')); i.src = url; });
+    const side = Math.min(img.naturalWidth, img.naturalHeight), N = 192;
+    const c = document.createElement('canvas'); c.width = N; c.height = N;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, N, N);
+    g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, N, N);
+    for (const q of [0.82, 0.7, 0.55]) { const d = c.toDataURL('image/jpeg', q); if (d.length <= 58000) return d; }
+    throw new AppError('Billedet er for stort. Prøv et andet.');
+  } finally { URL.revokeObjectURL(url); }
+}
+async function saveAvatar(data) {
+  await api('save_avatar', { p_data: data });
+  if (data) AVATARS[me().id] = { v: 'lokal', d: data }; else delete AVATARS[me().id];
+  await syncAvatars();
+  render(); sheetProfile();
+}
+function avatarSection() {
+  const has = !!avSrc(me().id);
+  return `<section class="sec" id="av-sec"><div class="av-edit">${avatar(me().id, me().name, 'av huge')}
+    <div class="btn-col"><label class="btn ghost sm file-btn">${has ? 'Skift billede' : 'Vælg profilbillede'}<input type="file" accept="image/*" data-avatar hidden></label>
+    ${has ? '<button class="linkbtn" data-act="avatar-del">Fjern billede</button>' : ''}</div></div><p class="err" hidden></p></section>`;
+}
+
 /* ---------- Ark (dialoger) ---------- */
 let lastFocus = null;
 function openSheet(kind, title, body) {
@@ -1264,13 +1339,38 @@ function sheetPerson(id) {
         <button class="btn danger" data-act="set-active" data-id="${esc(id)}" data-v="${p.active ? 0 : 1}">${p.active ? 'Deaktivér' : 'Genaktivér'}</button></div>`}
       ${p.email ? `<p class="small muted" style="margin-top:10px">E-mail: ${esc(p.email)}</p>` : ''}</section>`;
   }
-  openSheet('person', p.name, `<p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p>
+  if (me().is_admin && !isMe && avSrc(id)) admin += `<div class="btn-row"><button class="btn ghost sm" data-act="avatar-clear" data-id="${esc(id)}">Fjern profilbillede</button></div>`;
+  openSheet('person', p.name, `<div class="who-head">${avatar(id, p.name, 'av huge')}<div><p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p></div></div>
     <div class="stats" style="margin-top:12px"><div class="stat"><span>${p.balance < 0 ? 'Til gode' : 'Skylder'}</span><b>${kr(Math.abs(p.balance || 0))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(p.paid)}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(p.fined)}</b></div></div>
     ${me().can_cash ? `<button class="btn primary block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${isMe ? 'dig selv' : esc(p.name.split(' ')[0])}</button>` : ''}
     ${admin}
-    <section class="sec"><div class="sec-h"><h2>Bøder (${fines.length})</h2></div>${fines.length ? `<div class="list">${fines.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen bøder.</p>'}</section>
+    ${fineHistory(id, fines)}
     ${pays.length ? `<section class="sec"><div class="sec-h"><h2>Betalinger</h2></div><div class="rows">${pays.map(x => payRow(x, false).replace('</div>', '') + (me().can_cash && x.status === 'confirmed' ? `<button class="btn ghost sm" data-act="cancel-pay" data-id="${esc(x.id)}">Fortryd</button>` : '') + '</div>').join('')}</div></section>` : ''}`);
 }
+/* Bødehistorik for én person: nøgletal, værste måned og bøderne måned for måned. */
+function fineHistory(id, fines) {
+  const ok = fines.filter(f => f.status === 'approved');
+  const monthKey = (f) => { const d = new Date(f.created_at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const monthName = (k) => { const [y, m] = k.split('-'); return `${MONTHS[Number(m) - 1]} ${y}`; };
+  const byMonth = tally(ok, monthKey);
+  const worst = byMonth[0];
+  const fav = tally(ok, f => f.title).sort((a, b) => (b.n - a.n) || (b.sum - a.sum))[0];
+  const given = S.fines.filter(f => f.proposer_id === id && f.recipient_id !== id && f.status === 'approved');
+  const facts = [
+    ['Godkendte bøder', `${ok.length}`],
+    ['Værste måned', worst ? `${cap(monthName(worst.k))}<small>${kr(worst.sum)}</small>` : 'Ingen endnu'],
+    ['Oftest', fav ? `${esc(fav.k)}<small>${fav.n} ${fav.n === 1 ? 'gang' : 'gange'}</small>` : 'Ingen endnu'],
+    ['Har givet', `${nBoeder(given.length)}<small>${kr(given.reduce((t, f) => t + f.amount, 0))}</small>`]];
+  const groups = new Map();
+  for (const f of fines) { const k = monthKey(f); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+  const keys = [...groups.keys()].sort().reverse();
+  return `<section class="sec"><div class="sec-h"><h2>Bødehistorik</h2></div>
+    <div class="facts">${facts.map(([l, v]) => `<div class="fact"><span>${l}</span><b>${v}</b></div>`).join('')}</div>
+    ${keys.length ? keys.map(k => { const list = groups.get(k), sum = list.filter(f => f.status === 'approved').reduce((t, f) => t + f.amount, 0);
+      return `<h3 class="month-h">${cap(monthName(k))}<span>${nBoeder(list.length)}${sum ? ' · ' + kr(sum) : ''}${worst && k === worst.k && byMonth.length > 1 ? ' · værste måned' : ''}</span></h3><div class="list">${list.map(f => fineCard(f)).join('')}</div>`; }).join('')
+      : '<p class="empty">Ingen bøder.</p>'}</section>`;
+}
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 function sheetResetPw(id) {
   const p = P.get(id), code = newTempPassword();
   openSheet('reset-pw', 'Ny midlertidig kode', `<p class="lead">Til ${esc(p.name)}, hvis de har glemt deres kode. Den gamle kode holder op med at virke. Når de logger ind, bliver de bedt om at vælge deres egen.</p>
@@ -1299,7 +1399,7 @@ function sheetArea(id) {
 }
 function sheetProfile() {
   const p = mePerson();
-  openSheet('profile', 'Min profil', `<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>
+  openSheet('profile', 'Min profil', `${avatarSection()}<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>
     ${pushSection()}
     <section class="sec"><div class="sec-h"><h2>Skift navn</h2></div><form data-form="my-name" novalidate><label class="field"><input class="inp" name="name" value="${esc(me().name)}" maxlength="40" aria-label="Navn"></label><p class="err" hidden></p><button class="btn ghost block" type="submit">Gem navn</button></form></section>
     <section class="sec"><div class="sec-h"><h2>Skift kode</h2></div><form data-form="my-pw" novalidate>
@@ -1403,6 +1503,9 @@ document.addEventListener('click', (ev) => {
     case 'more': ui.limit += 40; return render();
     case 'saldo-area': ui.saldoArea = el.dataset.a; return render();
     case 'stat-period': ui.statPeriod = el.dataset.p; return render();
+    case 'fines-reset': ui.fq = ''; ui.fwho = ''; ui.ftype = ''; ui.fperiod = 'alt'; ui.limit = 40; return render();
+    case 'avatar-del': return busy(el, () => saveAvatar(null));
+    case 'avatar-clear': return busy(el, async () => { await api('admin_clear_avatar', { p_user: id }); delete AVATARS[id]; await syncAvatars(); toast('Billedet er fjernet'); sheetPerson(id); });
     case 'person': return sheetPerson(id);
     case 'copy': return copy(el.dataset.text || '');
     case 'give-to': ui.give.to = id; ui.give.approve = true; render(); return scrollToStep(2);
@@ -1455,6 +1558,11 @@ function scrollToStep(n) { const el = $$('.step')[n - 1]; if (el) el.scrollIntoV
 
 document.addEventListener('input', (ev) => {
   const el = ev.target;
+  if (el.dataset.fsearch !== undefined) {
+    ui.fq = el.value; ui.limit = 40;
+    const box = $('#fine-results'); if (box) box.innerHTML = fineResults(applyFineQuery(filterFines(ui.filter)));
+    return;
+  }
   if (el.dataset.filter) {
     const q = lc(el.value).trim(), box = $(el.dataset.filter);
     if (box) $$('[data-s]', box).forEach(r => { r.hidden = !!q && !r.dataset.s.includes(q); });
@@ -1468,6 +1576,13 @@ document.addEventListener('input', (ev) => {
   }
 });
 document.addEventListener('change', (ev) => {
+  if (ev.target.dataset && ev.target.dataset.ff) { ui[ev.target.dataset.ff] = ev.target.value; ui.limit = 40; ev.target.blur(); return render(); }
+  if (ev.target.dataset && ev.target.dataset.avatar !== undefined && ev.target.files) {
+    const f = ev.target.files[0], sec = $('#av-sec'), err = sec && $('.err', sec);
+    if (err) err.hidden = true;
+    shrinkImage(f).then(saveAvatar).then(() => toast('Profilbilledet er gemt')).catch(e => { const m = e.message || 'Billedet kunne ikke gemmes.'; if (err) { err.textContent = m; err.hidden = false; } else toast(m, 'err'); });
+    return;
+  }
   const k = ev.target.dataset && ev.target.dataset.pref;
   if (k) {
     const on = ev.target.checked; pushState.prefs[k] = on;

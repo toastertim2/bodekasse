@@ -564,6 +564,38 @@ await tim.goto(`${BASE}/#hjem`); await tim.waitForSelector('.king');
 assert.match(await tim.textContent('.king'), new RegExp(kingsDb.name.split(' ')[0]));
 step('Rangliste (bødekonge og bødegivere), statistik (bøder, områder, måneder) og månedens bødekonge på Hjem');
 
+// 18c. Profilbillede, bødehistorik, søgning og filtre
+await tim.click('.me-btn'); await tim.waitForSelector('#av-sec');
+await tim.setInputFiles('#av-sec input[type=file]', new URL('../app/icons/icon-512.png', import.meta.url).pathname);
+await tim.waitForSelector('.toast.show');
+await tim.waitForSelector('.me-btn img');
+assert.equal((await db.query(`select count(*)::int n from bk.avatars a join bk.profiles p on p.id = a.user_id where p.name = 'Tim' and a.data like 'data:image/jpeg;base64,%'`)).rows[0].n, 1, 'billedet er gemt');
+await shot(tim, 'profilbillede');
+await tim.click('.sheet .x');
+const ap = await phone('MetteBillede');
+await ap.goto(BASE); await ap.fill('input[name=email]', 'mette@test.dk'); await ap.fill('input[name=password]', 'hemmelig123');
+await ap.click('form[data-form=login] button[type=submit]'); await ap.waitForSelector('.balance');
+await ap.goto(`${BASE}/#saldo`); await ap.waitForSelector('#saldo-list .row:has-text("Tim") img');
+step('Profilbillede: man vælger et billede, det gemmes lille, og kollegerne ser det');
+const andersId = (await db.query(`select id from bk.profiles where name = 'Anders B'`)).rows[0].id;
+await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');
+await tim.click(`#saldo-list .row[data-id="${andersId}"]`); await tim.waitForSelector('.sheet .facts');
+const sheetTxt = await tim.textContent('.sheet');
+assert.match(sheetTxt, /Bødehistorik/); assert.match(sheetTxt, /Værste måned/); assert.match(sheetTxt, /Har givet/);
+await shot(tim, 'boedehistorik');
+await tim.click('.sheet .x');
+await tim.goto(`${BASE}/#boeder`); await tim.waitForSelector('.filters');
+await tim.selectOption('select[data-ff=fwho]', andersId); await tim.waitForSelector('.result-line');
+const andersN = (await db.query(`select count(*)::int n from bk.fines where recipient_id = $1`, [andersId])).rows[0].n;
+assert.match(await tim.textContent('.result-line'), new RegExp(`^${andersN} bøde`));
+await tim.fill('input[data-fsearch]', 'zzzingenting'); await tim.waitForSelector('.result-line:has-text("Ingen bøder passer")');
+await tim.fill('input[data-fsearch]', ''); await tim.click('[data-act=fines-reset]'); await tim.waitForSelector('#fine-list');
+assert.equal(await tim.$('.result-line'), null);
+await tim.selectOption('select[data-ff=fperiod]', 'maaned'); await tim.waitForSelector('.result-line');
+await shot(tim, 'filtre');
+await tim.click('[data-act=fines-reset]');
+step('Bødehistorik med værste måned, og søgning og filtre på person, bødetype og periode');
+
 // 19. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
 const UA = {
   safari17: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',

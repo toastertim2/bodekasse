@@ -25,3 +25,5 @@ run supabase/migrations/011_aeldsteraad.sql
 run supabase/migrations/011b_rettigheder.sql
 run supabase/migrations/012_notifikationsvalg.sql
 run supabase/migrations/012b_rettigheder.sql
+run supabase/migrations/013_profilbillede.sql
+run supabase/migrations/013b_rettigheder.sql
