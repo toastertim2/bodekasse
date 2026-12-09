@@ -700,6 +700,10 @@ for (const [page, name] of [[tim, 'Tim'], [anders2, 'Anders B'], [kasper, 'Kaspe
   await page.goto(`${BASE}/#hjem`); await page.reload(); await page.waitForSelector('.balance');
   await page.waitForFunction(() => window.__badge !== null);
   assert.equal(await page.evaluate(() => window.__badge), await dbBadge(name), `${name}: samme tal i appen som i push-beskederne`);
+  const nb = await dbBadge(name);
+  if (nb) assert.equal(Number(await page.textContent('.todo-card .todo-total')), nb, `${name}: kortet "Venter på dig" viser det samme tal`);
+  else assert.equal(await page.$('.todo-card'), null);
+  if (name === 'Anders B') await shot(page, 'venter-paa-dig');
 }
 assert.ok(await dbBadge('Tim') + await dbBadge('Anders B') > 0, 'der er noget at vise');
 await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');

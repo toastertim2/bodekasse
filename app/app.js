@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.11.2';
+const VERSION = '1.11.3';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -420,6 +420,12 @@ function viewHome() {
   const nr = removedNew().length;
   if (nr) todos.push(`<a class="todo alert" href="#styring-fjernet"><span class="n">${nr}</span><span class="grow">${nr === 1 ? 'bøde er' : 'bøder er'} slettet af en anden end den, der gav ${nr === 1 ? 'den' : 'dem'}</span><span class="arrow">›</span></a>`);
   if (nc) todos.push(`<a class="todo" href="#styring-kasse"><span class="n">${nc}</span><span class="grow">${nc === 1 ? 'betaling skal' : 'betalinger skal'} bekræftes</span><span class="arrow">›</span></a>`);
+  const np = toPayCount();
+  if (np) todos.unshift(`<button type="button" class="todo pay" data-act="pay"><span class="n">${np}</span><span class="grow">${np === 1 ? 'bøde mangler' : 'bøder mangler'} at blive betalt${toPay > 0 ? ` <span class="todo-s">${kr(toPay)} i alt · tryk for at betale</span>` : ''}</span><span class="arrow">›</span></button>`);
+  // Alt, der venter på én, samlet i ét kort. Tallet er det samme som på app-ikonet.
+  const nAll = np + nd + nj + nr + nc;
+  const todoCard = todos.length ? `<section class="todo-card" aria-label="Venter på dig"><div class="todo-h"><h2>Venter på dig</h2><span class="todo-total">${nAll}</span></div>
+    ${todos.join('')}<p class="todo-foot">Det samme tal står på app-ikonet. Det forsvinder, når tingene er klaret.</p></section>` : '';
   const tips = [];
   if (me().is_admin) {
     if (!S.settings.box) tips.push(`<div class="tip warn"><h3>Mangler: MobilePay Box</h3><p>Skriv nummeret på jeres box, så kollegerne kan betale.</p><a class="linkbtn" href="#styring-indstillinger">Gå til indstillinger ›</a></div>`);
@@ -438,7 +444,7 @@ function viewHome() {
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
   const myPays = S.payments.filter(x => x.user_id === me().id);
-  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todos.join('')}${boxOverview()}${rankTeaser()}${tips.join('')}
+  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todoCard}${boxOverview()}${rankTeaser()}${tips.join('')}
     <div class="folds">
     ${fold('mine', 'Mine bøder', mine.length ? `${mine.length}${toPay > 0 ? ` · ${kr(toPay)} mangler` : ''}` : '0',
       mine.length ? `<div class="list">${mine.slice(0, 5).map(f => fineCard(f)).join('')}</div>${mine.length > 5 ? `<a class="btn ghost block sm more-link" href="#boeder" data-act="filter-link" data-f="mig">Se alle ${mine.length}</a>` : ''}` : '<p class="empty">Du har ingen bøder. Endnu.</p>')}
