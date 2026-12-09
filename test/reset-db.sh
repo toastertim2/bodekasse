@@ -27,3 +27,5 @@ run supabase/migrations/012_notifikationsvalg.sql
 run supabase/migrations/012b_rettigheder.sql
 run supabase/migrations/013_profilbillede.sql
 run supabase/migrations/013b_rettigheder.sql
+run supabase/migrations/014_flere_modtagere.sql
+run supabase/migrations/014b_rettigheder.sql

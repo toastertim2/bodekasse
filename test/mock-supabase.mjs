@@ -114,7 +114,7 @@ async function handleRpc(req, res, url) {
     await c.query('begin');
     await c.query(`set local role ${claims ? 'authenticated' : 'anon'}`);
     await c.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims || { role: 'anon' })]);
-    const vals = keys.map(k => (args[k] !== null && typeof args[k] === 'object') ? JSON.stringify(args[k]) : args[k]);
+    const vals = keys.map(k => (args[k] !== null && typeof args[k] === 'object' && !Array.isArray(args[k])) ? JSON.stringify(args[k]) : args[k]);
     const r = await c.query(`select public.${fn}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as r`, vals);
     await c.query('commit');
     return send(res, 200, JSON.stringify(r.rows[0].r ?? null));

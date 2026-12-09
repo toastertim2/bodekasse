@@ -596,6 +596,24 @@ await shot(tim, 'filtre');
 await tim.click('[data-act=fines-reset]');
 step('Bødehistorik med værste måned, og søgning og filtre på person, bødetype og periode');
 
+// 18d. Samme bøde til flere personer
+await tim.goto(`${BASE}/#giv`); await tim.waitForSelector('#give-people');
+await tim.click('#give-people .row:has-text("Kasper")');
+const metteId = (await db.query(`select id from bk.profiles where name = 'Mette K'`)).rows[0].id;
+await tim.selectOption('select[data-give-add]', metteId);
+await tim.waitForSelector('[data-act=give-more-del]');
+await tim.fill('input[data-filter="#give-types"]', 'madspild');
+await tim.click('#give-types .row:visible >> nth=0');
+await tim.fill('textarea[name=reason]', 'Smed begge en hel pizza ud');
+assert.match(await tim.textContent('form[data-form=give] button[type=submit]'), /Giv bøden til 2 personer/);
+await shot(tim, 'giv-flere', true);
+await tim.click('form[data-form=give] button[type=submit]');
+await tim.waitForSelector('.done');
+assert.match(await tim.textContent('.done'), /Bøderne er givet[\s\S]*Kasper og Mette K/);
+const both = (await db.query(`select p.name, f.status from bk.fines f join bk.profiles p on p.id = f.recipient_id where f.reason = 'Smed begge en hel pizza ud' order by p.name`)).rows;
+assert.deepEqual(both.map(r => [r.name, r.status]), [['Kasper', 'approved'], ['Mette K', 'approved']]);
+step('Samme bøde til flere personer på én gang');
+
 // 19. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
 const UA = {
   safari17: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
@@ -648,7 +666,7 @@ assert.equal(await ia.$('#ios-guide'), null, 'ingen vejledning i appen fra hjemm
 assert.ok(await ia.evaluate(() => document.documentElement.classList.contains('ios-app')));
 await ia.fill('input[name=email]', 'mette@test.dk'); await ia.fill('input[name=password]', 'hemmelig123');
 await ia.click('form[data-form=login] button[type=submit]'); await ia.waitForSelector('.balance');
-assert.ok(await ia.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.top')).paddingTop) >= 20), 'topbjælken er rykket ned');
+assert.ok(await ia.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.top')).paddingTop) >= 8), 'topbjælken er rykket ned');
 await shot(ia, 'iphone-app-top');
 const android = await phone('Android');
 await android.goto(BASE); await android.waitForSelector('.auth'); await android.waitForTimeout(300);

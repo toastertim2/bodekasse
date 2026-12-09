@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.8';
+const VERSION = '1.9.10';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -544,8 +544,9 @@ function fineCard(f, opts = {}) {
 
 /* ---------- Giv bøde ---------- */
 function newDraft() {
-  return { to: null, type: null, qty: 1, custom: false, amount: '', reason: '', date: S ? S.today : localISO(), approve: true };
+  return { to: null, more: [], type: null, qty: 1, custom: false, amount: '', reason: '', date: S ? S.today : localISO(), approve: true };
 }
+const listNames = (a) => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' og ' + a[a.length - 1];
 function draftAmount() {
   const g = ui.give, t = S.fine_types.find(x => x.id === g.type);
   if (!t) return 0;
@@ -555,8 +556,8 @@ function draftAmount() {
 function viewGive() {
   if (ui.giveDone) {
     const d = ui.giveDone;
-    return `<div class="done ticket-cut"><h2>${d.approved ? 'Bøden er givet' : 'Forslaget er sendt'}</h2>
-      <p>${esc(d.name)} · ${esc(d.title)} · ${kr(d.amount)}</p>
+    return `<div class="done ticket-cut"><h2>${d.approved ? (d.n > 1 ? 'Bøderne er givet' : 'Bøden er givet') : (d.n > 1 ? 'Forslagene er sendt' : 'Forslaget er sendt')}</h2>
+      <p>${esc(d.name)} · ${esc(d.title)} · ${kr(d.amount)}${d.n > 1 ? ' hver' : ''}</p>
       <p class="small" style="margin-top:6px">${d.approved ? 'Den er godkendt med det samme.' : 'Bøderådet skal godkende den, før den tæller.'}</p>
       <div class="btn-row"><button class="btn dark" data-act="give-again">Giv en bøde mere</button><a class="btn ghost" href="#boeder">Se bøderne</a></div></div>`;
   }
@@ -567,11 +568,17 @@ function viewGive() {
   const person = g.to && P.get(g.to), type = g.type && types.find(t => t.id === g.type);
   const total = draftAmount();
   const showApprove = me().can_council && person;
+  const more = (g.more || []).filter(id => P.get(id) && id !== g.to);
+  const left = people.filter(p => p.id !== g.to && !more.includes(p.id));
+  const pick = (p, btn) => `<div class="picked">${avatar(p.id, p.name)}<span class="grow">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</span>${btn}</div>`;
   const step1 = person
-    ? `<div class="picked"><span class="av">${esc(initials(person.name))}</span><span class="grow">${esc(person.name)}${person.id === me().id ? ' (dig selv)' : ''}</span><button type="button" class="linkbtn" data-act="give-clear" data-k="to">Skift</button></div>`
+    ? `${pick(person, '<button type="button" class="linkbtn" data-act="give-clear" data-k="to">Skift</button>')}
+       ${more.map(id => pick(P.get(id), `<button type="button" class="linkbtn" data-act="give-more-del" data-id="${esc(id)}">Fjern</button>`)).join('')}
+       ${left.length && more.length < 19 ? `<label class="sel add-more"><span class="vh">Tilføj en person mere</span><select class="inp" data-give-add aria-label="Tilføj en person mere"><option value="">+ Tilføj en person mere</option>${left.map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</option>`).join('')}</select></label>` : ''}
+       ${more.length ? `<p class="small muted">Alle ${more.length + 1} får den samme bøde med samme beløb og begrundelse.</p>` : ''}`
     : `<input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#give-people" aria-label="Søg efter kollega">
        <div class="rows scroll-box" id="give-people">${people.map(p => `<button type="button" class="row" data-act="give-to" data-id="${esc(p.id)}" data-s="${esc(lc(p.name + ' ' + areaName(p.area_id)))}">
-         <span class="av">${esc(initials(p.name))}</span><span class="grow"><span class="t">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</span>${p.area_id ? `<span class="s">${esc(areaName(p.area_id))}</span>` : ''}</span></button>`).join('')}</div>`;
+         ${avatar(p.id, p.name)}<span class="grow"><span class="t">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</span>${p.area_id ? `<span class="s">${esc(areaName(p.area_id))}</span>` : ''}</span></button>`).join('')}</div>`;
   const step2 = type
     ? `<div class="picked"><span class="grow">${esc(type.title)}</span><span class="num">${kr(type.amount)}</span><button type="button" class="linkbtn" data-act="give-clear" data-k="type">Skift</button></div>`
     : `<input class="inp search" type="search" placeholder="Søg i bødelisten" data-filter="#give-types" aria-label="Søg i bødelisten">
@@ -593,10 +600,10 @@ function viewGive() {
       <label class="field"><textarea class="inp" name="reason" maxlength="500" placeholder="Skriv evt. kort, hvad der skete" data-draft="reason" aria-label="Begrundelse (valgfri)">${esc(g.reason)}</textarea></label>
       <label class="field"><span>Hvornår?</span><input class="inp" type="date" name="date" value="${esc(g.date)}" max="${esc(S.today)}" data-draft="date"></label>
     </div>
-    <div class="total"><span>I alt</span><b id="give-total">${kr(total)}</b></div>
-    ${showApprove ? `<label class="check"><input type="checkbox" name="approve" ${g.approve ? 'checked' : ''} data-draft="approve"><span><b>Godkend med det samme</b><br><span class="small muted">${person && person.id === me().id ? 'Du sidder i bøderådet og må godkende din egen bøde.' : 'Du sidder i bøderådet. Slå fra, hvis en anden skal se på den først.'}</span></span></label>` : ''}
+    <div class="total"><span>${more.length ? `I alt pr. person <span class="small muted">(× ${more.length + 1})</span>` : 'I alt'}</span><b id="give-total">${kr(total)}</b></div>
+    ${showApprove ? `<label class="check"><input type="checkbox" name="approve" ${g.approve ? 'checked' : ''} data-draft="approve"><span><b>Godkend med det samme</b><br><span class="small muted">${person && person.id === me().id ? 'Du sidder i bøderådet og må godkende din egen bøde.' : `Du sidder i bøderådet. Slå fra, hvis en anden skal se på ${more.length ? 'dem' : 'den'} først.`}</span></span></label>` : ''}
     <p class="err" id="give-err" hidden></p>
-    <button class="btn primary block" type="submit">${showApprove && g.approve ? 'Giv bøden' : 'Send forslag til bøderådet'}</button>` : ''}
+    <button class="btn primary block" type="submit">${showApprove && g.approve ? (more.length ? `Giv bøden til ${more.length + 1} personer` : 'Giv bøden') : 'Send forslag til bøderådet'}</button>` : ''}
     </form>`;
 }
 async function submitGive() {
@@ -610,8 +617,11 @@ async function submitGive() {
   if (!g.custom && (!qty || qty < 1 || qty > 999)) return show('Antal skal være mellem 1 og 999.');
   if (!amount || amount < 1 || amount > 10000) return show('Beløbet skal være mellem 1 og 10.000 kr.');
   const approve = !!(me().can_council && g.approve);
-  await api('propose_fine', { p_recipient: person.id, p_type: type.id, p_quantity: qty, p_amount: amount, p_reason: String(g.reason).trim(), p_date: g.date || S.today, p_approve_now: approve });
-  ui.giveDone = { name: person.name, title: type.title, amount, approved: approve };
+  const to = [person.id, ...(g.more || []).filter(id => P.get(id) && id !== person.id)];
+  const base = { p_type: type.id, p_quantity: qty, p_amount: amount, p_reason: String(g.reason).trim(), p_date: g.date || S.today, p_approve_now: approve };
+  if (to.length === 1) await api('propose_fine', { p_recipient: person.id, ...base });
+  else await api('propose_fines', { p_recipients: to, ...base });
+  ui.giveDone = { name: listNames(to.map(id => P.get(id).name)), title: type.title, amount, approved: approve, n: to.length };
   ui.give = newDraft();
   await load();
   window.scrollTo(0, 0);
@@ -1508,9 +1518,10 @@ document.addEventListener('click', (ev) => {
     case 'avatar-clear': return busy(el, async () => { await api('admin_clear_avatar', { p_user: id }); delete AVATARS[id]; await syncAvatars(); toast('Billedet er fjernet'); sheetPerson(id); });
     case 'person': return sheetPerson(id);
     case 'copy': return copy(el.dataset.text || '');
-    case 'give-to': ui.give.to = id; ui.give.approve = true; render(); return scrollToStep(2);
+    case 'give-to': ui.give.to = id; ui.give.more = (ui.give.more || []).filter(x => x !== id); ui.give.approve = true; render(); return scrollToStep(2);
     case 'give-type': ui.give.type = Number(id); ui.give.qty = 1; ui.give.custom = false; ui.give.amount = ''; render(); return scrollToStep(3);
-    case 'give-clear': ui.give[el.dataset.k] = null; return render();
+    case 'give-clear': ui.give[el.dataset.k] = null; if (el.dataset.k === 'to') ui.give.more = []; return render();
+    case 'give-more-del': ui.give.more = (ui.give.more || []).filter(x => x !== id); return render();
     case 'give-again': ui.giveDone = null; return render();
     case 'give-custom': ui.give.custom = el.dataset.on === '1'; if (ui.give.custom && !ui.give.amount) ui.give.amount = String(draftAmountFor(1)); return render();
     case 'qty': { const q = Math.min(999, Math.max(1, (parseInt(ui.give.qty, 10) || 1) + Number(el.dataset.d))); ui.give.qty = q; const i = $('input[name=qty]'); if (i) i.value = q; return updateTotal(); }
@@ -1576,6 +1587,10 @@ document.addEventListener('input', (ev) => {
   }
 });
 document.addEventListener('change', (ev) => {
+  if (ev.target.dataset && ev.target.dataset.giveAdd !== undefined) {
+    const v = ev.target.value; if (v && ui.give) { ui.give.more = [...(ui.give.more || []), v]; ev.target.blur(); render(); }
+    return;
+  }
   if (ev.target.dataset && ev.target.dataset.ff) { ui[ev.target.dataset.ff] = ev.target.value; ui.limit = 40; ev.target.blur(); return render(); }
   if (ev.target.dataset && ev.target.dataset.avatar !== undefined && ev.target.files) {
     const f = ev.target.files[0], sec = $('#av-sec'), err = sec && $('.err', sec);

@@ -632,3 +632,20 @@ test('profilbilleder: gem, hent kun nye, fjern', async () => {
   r = await call(U.Mette, 'avatars', {});
   assert.equal(r.versions[U.Anders], undefined, 'man kan selv fjerne sit billede');
 });
+
+test('samme bøde til flere personer på én gang', async () => {
+  const t = (await q(`select id, amount from bk.fine_types where active order by id limit 1`))[0];
+  const args = (to, extra = {}) => ({ p_recipients: to, p_type: t.id, p_quantity: 1, p_amount: t.amount, p_reason: 'Begge to glemte radioen', ...extra });
+  await rejects(call(U.Anders, 'propose_fines', args([])), /Vælg hvem/);
+  await rejects(call(U.Anders, 'propose_fines', args([U.Mette, U.Mette])), /to gange/);
+  const before = (await q(`select count(*)::int n from bk.fines`))[0].n;
+  await rejects(call(U.Anders, 'propose_fines', args([U.Mette, U.Kasper], { p_amount: 0 })), /mellem 1 og 10.000/);
+  assert.equal((await q(`select count(*)::int n from bk.fines`))[0].n, before, 'alt eller intet');
+  const ids = await call(U.Anders, 'propose_fines', args([U.Mette, U.Kasper]));
+  assert.equal(ids.length, 2);
+  const rows = await q(`select recipient_id, proposer_id, status, reason, amount from bk.fines where id = any($1::bigint[]) order by id`, [ids]);
+  assert.deepEqual(rows.map(r => [r.recipient_id, r.proposer_id, r.status, r.reason]),
+    [[U.Mette, U.Anders, 'pending', 'Begge to glemte radioen'], [U.Kasper, U.Anders, 'pending', 'Begge to glemte radioen']]);
+  const ids2 = await call(U.Tim, 'propose_fines', args([U.Mette, U.Kasper], { p_approve_now: true }));
+  assert.deepEqual((await q(`select distinct status from bk.fines where id = any($1::bigint[])`, [ids2])).map(r => r.status), ['approved']);
+});
