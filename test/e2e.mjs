@@ -589,8 +589,8 @@ const kingsDb = (await db.query(`select p.name, sum(f.amount)::int s from bk.fin
   where f.status = 'approved' and f.created_at >= date_trunc('month', now() at time zone 'Europe/Copenhagen') at time zone 'Europe/Copenhagen'
   group by p.name order by s desc, p.name limit 1`)).rows[0];
 assert.ok(kingsDb, 'der er bøder i denne måned');
-assert.match(await tim.textContent('.sec .rows .row.rank'), new RegExp(kingsDb.name.split(' ')[0]));
-assert.match(await tim.textContent('.sec .rows .row.rank'), /Månedens bødekonge/);
+assert.match(await tim.textContent('#kings-kr .row.rank'), new RegExp(kingsDb.name.split(' ')[0]));
+assert.match(await tim.textContent('#kings-kr .row.rank'), /Månedens bødekonge/);
 await shot(tim, 'rangliste');
 await tim.click('[data-act=stat-period][data-p=alt]'); await tim.waitForSelector('.chip.on[data-p=alt]');
 await tim.click('.subnav a[href="#saldo-statistik"]'); await tim.waitForSelector('.big-fine');
@@ -765,12 +765,17 @@ const tro = await tim.$$eval('.sheet .trophy-c b', bs => bs.map(b => b.textConte
 assert.ok(tro.includes('Bødekonge gennem tiden'), JSON.stringify(tro));
 await tim.locator('.sheet .trophies').scrollIntoViewIfNeeded(); await shot(tim, 'trofaeer');
 await tim.click('.sheet .x');
-await tim.goto(`${BASE}/#saldo-rangliste`); await tim.waitForSelector('.rank-by');
-await tim.click('.rank-by [data-v=antal]'); await tim.waitForSelector('.rank-by [data-v=antal].on');
-const counts = await tim.$$eval('.sec:first-of-type .row.rank .r .num', els => els.map(e => Number(e.textContent)));
-assert.ok(counts.length && counts.every((v, i) => !i || v <= counts[i - 1]), 'sorteret efter antal: ' + counts);
+await tim.goto(`${BASE}/#saldo-rangliste`); await tim.waitForSelector('#kings-n');
+for (const id of ['kings-n', 'givers-n']) {
+  const counts = await tim.$$eval(`#${id} .row.rank .r .num`, els => els.map(e => Number(e.textContent)));
+  assert.ok(counts.length && counts.every((v, i) => !i || v <= counts[i - 1]), `${id} sorteret efter antal: ` + counts);
+}
+const order = await tim.$$eval('main .sec[id]', ss => ss.map(s => s.id));
+assert.deepEqual(order.slice(0, 4), ['kings-n', 'kings-kr', 'givers-n', 'givers-kr'], 'antal først');
 await shot(tim, 'rangliste-antal');
-await tim.click('.rank-by [data-v=kr]');
+await tim.goto(`${BASE}/#saldo-statistik`); await tim.waitForSelector('#types-n');
+assert.ok(await tim.$('#types-kr'), 'begge lister i statistik');
+await shot(tim, 'statistik-to-lister');
 for (const [n, a] of [['Anders B', 11], ['Mette K', 22]]) await db.query(`insert into bk.payments (user_id, amount, status, created_by) select id, $2, 'reported', id from bk.profiles where name = $1`, [n, a]);
 await kasper.goto(`${BASE}/#styring-kasse`); await kasper.reload(); await kasper.waitForSelector('[data-act=confirm-all]');
 const expected = (await db.query(`select sum(amount)::int s from bk.payments where (status = 'confirmed' and method = 'mobilepay') or status = 'reported'`)).rows[0].s;

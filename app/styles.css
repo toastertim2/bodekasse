@@ -619,5 +619,4 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .trophy-c .grow { display: grid; gap: 1px; min-width: 0; }
 .trophy-c b { font-weight: 900; overflow-wrap: anywhere; }
 .trophy-c span span { font-size: 13px; color: var(--muted); }
-.rank-by { margin: 10px 0 4px; }
 .row.rank .r .s { display: block; text-align: right; font-size: 12px; color: var(--muted); }

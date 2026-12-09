@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.14.0';
+const VERSION = '1.14.1';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -854,14 +854,9 @@ function tally(fines, key) {
 const meter = (v, max) => `<span class="meter"><i style="width:${max && v ? Math.max(3, 100 * v / max).toFixed(1) : 0}%"></i></span>`;
 const rankNo = (i) => `<span class="rk${i < 3 ? ' rk' + (i + 1) : ''}">${i + 1}</span>`;
 const nBoeder = (n) => `${n} ${n === 1 ? 'bøde' : 'bøder'}`;
-/* Ranglister kan sorteres efter kroner eller antal bøder (Tims ønske). Valget huskes på telefonen. */
-const byCount = () => (ui.rankBy || store.get('rank-by')) === 'antal';
-const ranked = (rows) => byCount() ? rows.slice().sort((a, b) => (b.n - a.n) || (b.sum - a.sum)) : rows;
-function rankByChips() {
-  const c = byCount();
-  return `<div class="seg rank-by" role="radiogroup" aria-label="Sortér efter"><button class="${c ? '' : 'on'}" role="radio" aria-checked="${!c}" data-act="rank-by" data-v="kr">Flest kroner</button><button class="${c ? 'on' : ''}" role="radio" aria-checked="${c}" data-act="rank-by" data-v="antal">Flest bøder</button></div>`;
-}
-const rankRight = (r) => byCount() ? `<span class="num">${r.n}</span><span class="s">${r.n === 1 ? 'bøde' : 'bøder'}</span>` : `<span class="num">${kr(r.sum)}</span>`;
+/* Ranglister vises to gange: efter antal bøder og efter kroner (Tims ønske: antal først). */
+const byN = (rows) => rows.slice().sort((a, b) => (b.n - a.n) || (b.sum - a.sum));
+const rankRight = (r, c) => c ? `<span class="num">${r.n}</span><span class="s">${r.n === 1 ? 'bøde' : 'bøder'}</span>` : `<span class="num">${kr(r.sum)}</span>`;
 function periodChips() {
   return `<div class="chips">${PERIODS.map(([k, l]) => `<button class="chip${ui.statPeriod === k ? ' on' : ''}" data-act="stat-period" data-p="${k}">${l}</button>`).join('')}</div>`;
 }
@@ -871,14 +866,14 @@ function viewPeople() {
   const body = { '': viewSaldo, rangliste: viewRank, statistik: viewStats }[ui.sub]();
   return `<nav class="subnav" aria-label="Brugere">${subs.map(([k, l]) => `<a class="chip${ui.sub === k ? ' on' : ''}" href="#saldo${k ? '-' + k : ''}">${l}</a>`).join('')}</nav>${body}`;
 }
-function rankList(rows, mine, label) {
+function rankList(rows, mine, label, c) {
   if (!rows.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
-  rows = ranked(rows);
-  const c = byCount(), val = (r) => c ? r.n : r.sum, max = val(rows[0]), top = rows.slice(0, 10);
+  if (c) rows = byN(rows);
+  const val = (r) => c ? r.n : r.sum, max = val(rows[0]), top = rows.slice(0, 10);
   const meIdx = rows.findIndex(r => r.k === mine);
   const row = (r, i) => `<button class="row rank${r.k === mine ? ' me' : ''}" data-act="person" data-id="${esc(r.k)}">${rankNo(i)}${avatar(r.k)}
-    <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 ? ` <span class="tag sun">${c && /konge/i.test(label) ? 'Flest bøder' : label}</span>` : ''}</span><span class="s">${c ? kr(r.sum) : nBoeder(r.n)}</span>${meter(val(r), max)}</span>
-    <span class="r">${rankRight(r)}</span></button>`;
+    <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 && label ? ` <span class="tag sun">${esc(label)}</span>` : ''}</span><span class="s">${c ? kr(r.sum) : nBoeder(r.n)}</span>${meter(val(r), max)}</span>
+    <span class="r">${rankRight(r, c)}</span></button>`;
   return `<div class="rows">${top.map(row).join('')}${meIdx >= 10 ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
 }
 function viewRank() {
@@ -887,9 +882,11 @@ function viewRank() {
   const givers = tally(fines.filter(f => f.proposer_id && f.proposer_id !== f.recipient_id), f => f.proposer_id);
   const label = ui.statPeriod === 'maaned' || ui.statPeriod === 'sidste' ? 'Månedens bødekonge' : 'Bødekonge';
   return `<h1 class="page-title">Rangliste</h1><p class="lead">Hvem har fået flest bøder, og hvem deler flest ud? Kun godkendte bøder tæller.</p>
-    ${periodChips()}${rankByChips()}
-    <section class="sec"><div class="sec-h"><h2>Bødekonger, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, label)}</section>
-    <section class="sec"><div class="sec-h"><h2>Flittigste bødegivere</h2></div><p class="small muted">Bøder givet til andre, som rådet har godkendt. Automatiske bøder tæller ikke.</p>${rankList(givers, me().id, 'Mest streng')}</section>
+    ${periodChips()}
+    <section class="sec rank-n" id="kings-n"><div class="sec-h"><h2>Flest bøder, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, '', true)}</section>
+    <section class="sec" id="kings-kr"><div class="sec-h"><h2>Flest kroner i bøder, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, label, false)}</section>
+    <section class="sec rank-n" id="givers-n"><div class="sec-h"><h2>Flest bøder givet ud</h2></div><p class="small muted">Bøder givet til andre, som rådet har godkendt. Automatiske bøder tæller ikke.</p>${rankList(givers, me().id, 'Mest streng', true)}</section>
+    <section class="sec" id="givers-kr"><div class="sec-h"><h2>Flest kroner givet ud</h2></div>${rankList(givers, me().id, '', false)}</section>
     ${streakRank()}`;
 }
 function streakRank() {
@@ -910,7 +907,11 @@ function viewStats() {
     return { a, members, n: own.length, sum, per: members ? Math.round(sum / members) : 0 };
   }).sort((x, y) => (y.sum - x.sum) || (y.per - x.per));
   const areaMax = Math.max(0, ...areas.map(x => x.sum));
-  const typesR = ranked(types), cnt = byCount(), typeMax = typesR.length ? (cnt ? typesR[0].n : typesR[0].sum) : 0;
+  const typeRows = (list, cnt) => {
+    if (!list.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
+    const max = cnt ? list[0].n : list[0].sum;
+    return `<div class="rows">${list.slice(0, 8).map((t, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(t.k)}</span><span class="s">${cnt ? kr(t.sum) : `${t.n} ${t.n === 1 ? 'gang' : 'gange'}`}</span>${meter(cnt ? t.n : t.sum, max)}</span><span class="r">${cnt ? `<span class="num">${t.n}</span><span class="s">${t.n === 1 ? 'gang' : 'gange'}</span>` : `<span class="num">${kr(t.sum)}</span>`}</span></div>`).join('')}</div>`;
+  };
   // måned for måned i år
   const y = new Date().getFullYear(), nowM = new Date().getMonth();
   const months = Array.from({ length: nowM + 1 }, (_, m) => {
@@ -919,11 +920,11 @@ function viewStats() {
   }).filter((x, i, arr) => x.n || arr.slice(0, i).some(z => z.n));
   const monthMax = Math.max(0, ...months.map(x => x.sum));
   return `<h1 class="page-title">Statistik</h1><p class="lead">Tal for godkendte bøder, ${esc(periodLabel(ui.statPeriod))}.</p>
-    ${periodChips()}${rankByChips()}
+    ${periodChips()}
     <div class="stats"><div class="stat"><span>Bøder</span><b>${fines.length}</b></div><div class="stat"><span>Beløb i alt</span><b>${kr(total)}</b></div><div class="stat"><span>Pr. bøde</span><b>${kr(fines.length ? Math.round(total / fines.length) : 0)}</b></div></div>
     ${biggest ? `<button class="tip big-fine" data-act="open-fine" data-id="${esc(biggest.id)}"><span class="small muted">Største bøde</span><b>${esc(biggest.title)}</b><span>${kr(biggest.amount)} til ${esc(nm(biggest.recipient_id))}</span></button>` : ''}
-    <section class="sec"><div class="sec-h"><h2>Mest givne bøder</h2></div>
-      ${typesR.length ? `<div class="rows">${typesR.slice(0, 8).map((t, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(t.k)}</span><span class="s">${cnt ? kr(t.sum) : `${t.n} ${t.n === 1 ? 'gang' : 'gange'}`}</span>${meter(cnt ? t.n : t.sum, typeMax)}</span><span class="r">${cnt ? `<span class="num">${t.n}</span><span class="s">${t.n === 1 ? 'gang' : 'gange'}</span>` : `<span class="num">${kr(t.sum)}</span>`}</span></div>`).join('')}</div>` : '<p class="empty">Ingen bøder i perioden endnu.</p>'}</section>
+    <section class="sec rank-n" id="types-n"><div class="sec-h"><h2>Mest givne bøder</h2></div>${typeRows(byN(types), true)}</section>
+    <section class="sec" id="types-kr"><div class="sec-h"><h2>Bøder der har kostet mest</h2></div>${typeRows(types, false)}</section>
     ${areas.length ? `<section class="sec"><div class="sec-h"><h2>Områder</h2></div><p class="small muted">Bøder til folk i hvert område. "Pr. person" gør det fair, når områderne har forskelligt antal folk.</p>
       <div class="rows">${areas.map((x, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(x.a.name)}</span><span class="s">${nBoeder(x.n)} · ${x.members} ${x.members === 1 ? 'person' : 'personer'} · ${kr(x.per)} pr. person</span>${meter(x.sum, areaMax)}</span><span class="r"><span class="num">${kr(x.sum)}</span></span></div>`).join('')}</div></section>` : ''}
     ${months.length > 1 ? `<section class="sec"><div class="sec-h"><h2>Måned for måned i ${y}</h2></div>
@@ -1952,7 +1953,6 @@ document.addEventListener('click', (ev) => {
       return;
     }
     case 'stat-period': ui.statPeriod = el.dataset.p; return render();
-    case 'rank-by': ui.rankBy = el.dataset.v; store.set('rank-by', el.dataset.v); return render();
     case 'fines-reset': ui.fq = ''; ui.fwho = ''; ui.ftype = ''; ui.fperiod = 'alt'; ui.filter = 'alle'; ui.limit = 40; return render();
     case 'filters-toggle': ui.fOpen = !ui.fOpen; return render();
     case 'edit-fine': { const f = findFine(id); if (f) sheetEditFine(f); return; }
