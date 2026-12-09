@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -567,13 +567,13 @@ function viewSaldo() {
     .sort((a, b) => (b.balance - a.balance) || coll.compare(a.name, b.name));
   const sum = (k) => shown.reduce((s, p) => s + Math.max(0, p[k] || 0), 0);
   const areas = (S.areas || []).filter(a => a.active);
-  return `<h1 class="page-title">Brugere</h1><p class="lead">Hvad hver enkelt skylder, og hvor meget de har betalt i alt. Tryk på en person for at se deres bøder og betalinger.</p>
+  return `<h1 class="page-title">Brugere</h1><p class="lead">Hvad hver enkelt skylder, hvor meget de har betalt i alt, og hvilken rolle de har. Tryk på en person for at se deres bøder og betalinger.</p>
     <div class="stats"><div class="stat"><span>Skylder i alt</span><b>${kr(sum('balance'))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(sum('paid'))}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(sum('fined'))}</b></div></div>
     ${areas.length ? `<div class="chips"><button class="chip${ui.saldoArea === 'alle' ? ' on' : ''}" data-act="saldo-area" data-a="alle">Alle</button>${areas.map(a => `<button class="chip${ui.saldoArea === String(a.id) ? ' on' : ''}" data-act="saldo-area" data-a="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>` : ''}
     <input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#saldo-list" aria-label="Søg efter navn">
     ${shown.length ? `<div class="rows" id="saldo-list">${shown.map(p => `<button class="row" data-act="person" data-id="${esc(p.id)}" data-s="${esc(lc(p.name))}">
       <span class="av">${esc(initials(p.name))}</span><span class="grow"><span class="t">${esc(p.name)}${p.active ? '' : ' <span class="tag">Stoppet</span>'}</span>
-      <span class="s">Betalt ${kr(p.paid)} af ${kr(p.fined)}${p.reported ? ` · ${kr(p.reported)} venter` : ''}${p.area_id && ui.saldoArea === 'alle' ? ' · ' + esc(areaName(p.area_id)) : ''}</span></span>
+      <span class="s">Betalt ${kr(p.paid)} af ${kr(p.fined)}${p.reported ? ` · ${kr(p.reported)} venter` : ''}${p.area_id && ui.saldoArea === 'alle' ? ' · ' + esc(areaName(p.area_id)) : ''}</span><span class="roles">${roleTags(p) || '<span class="tag">Bruger</span>'}</span></span>
       <span class="r"><span class="num ${p.balance > 0 ? 'owe' : p.balance < 0 ? 'plus' : ''}">${kr(Math.abs(p.balance))}</span><span class="s">${p.balance > 0 ? 'skylder' : p.balance < 0 ? 'til gode' : 'skylder intet'}</span></span></button>`).join('')}</div>`
       : '<p class="empty">Ingen personer her.</p>'}`;
 }

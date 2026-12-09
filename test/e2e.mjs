@@ -230,6 +230,8 @@ await anders.click('a.tab[href="#saldo"]'); await anders.waitForSelector('#saldo
 await shot(anders, 'saldo', true);
 const saldoRows = await anders.$$eval('#saldo-list .row', rs => rs.map(r => r.innerText.replace(/\s+/g, ' ')));
 assert.ok(saldoRows.some(r => r.includes('Anders B') && r.includes('10 kr.')), saldoRows.join(' | '));
+assert.ok(saldoRows.some(r => r.includes('Tim') && r.includes('Admin')), 'Tim vises som admin: ' + saldoRows.join(' | '));
+assert.ok(saldoRows.some(r => r.includes('Mette K') && r.includes('Bøderåd')), 'Mette vises som bøderåd: ' + saldoRows.join(' | '));
 await anders.click('#saldo-list .row:has-text("Mette K")');
 await shot(anders, 'person-saldo');
 await anders.click('.sheet .x');

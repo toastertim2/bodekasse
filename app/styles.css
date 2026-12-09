@@ -233,6 +233,8 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .row .grow { flex: 1; }
 .row .t { font-weight: 800; display: block; }
 .row .s { font-size: 14px; color: var(--muted); display: block; }
+.row .roles { display: block; margin-top: 1px; }
+.row .roles .tag { font-size: 12px; padding: 0 8px; }
 .row .r { text-align: right; flex: none; }
 .row .r .num { font-size: 19px; }
 .row .owe { color: var(--red); }
