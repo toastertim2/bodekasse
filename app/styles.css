@@ -474,3 +474,6 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .crop-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 400px rgba(0, 20, 10, .55); border: 2.5px solid #fff; pointer-events: none; }
 .crop-zoom { max-width: 280px; margin: 10px auto 0; }
 .crop-zoom input { width: 100%; accent-color: var(--green); min-height: 44px; }
+/* iOS 26-fejl i hjemmeskærm-apps: på korte sider sidder bundmenuen (position: fixed; bottom: 0) for højt,
+   fordi iOS bruger et lavere vindue, når siden ikke kan rulle. Siden gøres altid mindst lige så høj som skærmen. */
+.ios-app body { min-height: calc(100lvh + env(safe-area-inset-top)); }
