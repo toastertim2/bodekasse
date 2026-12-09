@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.5.2';
+const VERSION = '1.6.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -61,7 +61,7 @@ const ICON = {
   hjem: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.2 12 4l9 7.2V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z"/></svg>',
   giv: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 2.5h5a1 1 0 0 1 1 1V8l2 3.5h-11l2-3.5V3.5a1 1 0 0 1 1-1zM4.5 13h15v4h-15zM3 19h18v2.5H3z"/></svg>',
   boeder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M5 2h14v20l-2.33-1.6L14.33 22 12 20.4 9.67 22l-2.34-1.6L5 22zm3 5v2h8V7zm0 4v2h8v-2zm0 4v2h5v-2z"/></svg>',
-  saldo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M3 8h18v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm6 3v2h6v-2zM5 4h14l2 3H3z"/></svg>',
+  saldo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-7 1.7-7 4.5V20h14v-2.5C16 14.7 12.3 13 9 13zm7.6-2.1a3.4 3.4 0 1 0-.8-6.5 5.7 5.7 0 0 1 0 6.3l.8.2zm1.1 2.3c1.4.9 2.3 2.2 2.3 3.8V20h3v-2.5c0-2.2-2.4-3.9-5.3-4.3z"/></svg>',
   styring: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 2 4 5.2v6C4 16.3 7.4 20.7 12 22c4.6-1.3 8-5.7 8-10.8v-6zm-1.2 13.6-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4z"/></svg>'
 };
 
@@ -196,7 +196,7 @@ function header() {
     <button class="me-btn" data-act="profile" aria-label="Min profil">${esc(initials(me().name))}</button></div></header>`;
 }
 function tabbar() {
-  const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Saldo']];
+  const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Brugere']];
   if (hasRoles()) items.push(['styring', 'Styring']);
   const badge = toDecide().length + toConfirm().length;
   return `<nav class="tabs" aria-label="Menu"><div class="tabs-in">${items.map(([k, l]) =>
@@ -338,8 +338,8 @@ function viewHome() {
   if (me().is_admin) {
     if (!S.settings.box) tips.push(`<div class="tip warn"><h3>Mangler: MobilePay Box</h3><p>Skriv nummeret på jeres box, så kollegerne kan betale.</p><a class="linkbtn" href="#styring-indstillinger">Gå til indstillinger ›</a></div>`);
     const council = activePeople().filter(x => x.is_council || x.is_admin).length;
-    if (council < 2) tips.push(`<div class="tip warn"><h3>Vælg bøderådet</h3><p>Ingen kan godkende bøder til sig selv, så vælg mindst 2 personer til bøderådet.</p><a class="linkbtn" href="#styring-brugere">Gå til brugere ›</a></div>`);
-    if (!activePeople().some(x => x.is_cashier)) tips.push(`<div class="tip warn"><h3>Vælg en kasserer</h3><p>Kassereren bekræfter, at pengene er kommet ind i MobilePay Box.</p><a class="linkbtn" href="#styring-brugere">Gå til brugere ›</a></div>`);
+    if (council < 2) tips.push(`<div class="tip warn"><h3>Vælg bøderådet</h3><p>Ingen kan godkende bøder til sig selv, så vælg mindst 2 personer til bøderådet.</p><a class="linkbtn" href="#styring-brugere">Gå til Invitér og roller ›</a></div>`);
+    if (!activePeople().some(x => x.is_cashier)) tips.push(`<div class="tip warn"><h3>Vælg en kasserer</h3><p>Kassereren bekræfter, at pengene er kommet ind i MobilePay Box.</p><a class="linkbtn" href="#styring-brugere">Gå til Invitér og roller ›</a></div>`);
   }
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if (!standalone && store.get('tip-install') !== 'luk') {
@@ -556,7 +556,7 @@ function viewSaldo() {
     .sort((a, b) => (b.balance - a.balance) || coll.compare(a.name, b.name));
   const sum = (k) => shown.reduce((s, p) => s + Math.max(0, p[k] || 0), 0);
   const areas = (S.areas || []).filter(a => a.active);
-  return `<h1 class="page-title">Saldo</h1><p class="lead">Hvor meget hver person skylder, og hvor meget de har betalt i alt.</p>
+  return `<h1 class="page-title">Brugere</h1><p class="lead">Hvad hver enkelt skylder, og hvor meget de har betalt i alt. Tryk på en person for at se deres bøder og betalinger.</p>
     <div class="stats"><div class="stat"><span>Skylder i alt</span><b>${kr(sum('balance'))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(sum('paid'))}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(sum('fined'))}</b></div></div>
     ${areas.length ? `<div class="chips"><button class="chip${ui.saldoArea === 'alle' ? ' on' : ''}" data-act="saldo-area" data-a="alle">Alle</button>${areas.map(a => `<button class="chip${ui.saldoArea === String(a.id) ? ' on' : ''}" data-act="saldo-area" data-a="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>` : ''}
     <input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#saldo-list" aria-label="Søg efter navn">
@@ -572,7 +572,7 @@ function adminSubs() {
   const subs = [];
   if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length]);
   if (me().can_cash) subs.push(['kasse', 'Kasse', toConfirm().length]);
-  if (me().is_admin) subs.push(['brugere', 'Brugere'], ['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder'], ['regneark', 'Regneark'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
+  if (me().is_admin) subs.push(['brugere', 'Invitér og roller'], ['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder'], ['regneark', 'Regneark'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
   return subs;
 }
 function viewAdmin() {
@@ -605,11 +605,11 @@ function viewCash() {
         <button class="btn ok sm" data-act="handle-pay" data-id="${esc(x.id)}">Tjek</button></div>`).join('')}</div>`
       : '<p class="empty">Ingen betalinger venter.</p>'}</section>
     ${handled.length ? `<section class="sec"><div class="sec-h"><h2>Seneste betalinger</h2></div><div class="rows">${handled.map(x => payRow(x, false)).join('')}</div>
-      <p class="small muted" style="margin-top:8px">Tryk på en person under Saldo for at se alle deres betalinger eller fortryde en.</p></section>` : ''}`;
+      <p class="small muted" style="margin-top:8px">Tryk på en person under Brugere for at se alle deres betalinger eller fortryde en.</p></section>` : ''}`;
 }
 function viewUsers() {
   const link = inviteLink();
-  return `<h1 class="page-title">Brugere</h1>
+  return `<h1 class="page-title">Invitér og roller</h1>
     <div class="tip"><h3>Inviter kolleger</h3><p class="small">Del linket. Den, der har linket, kan oprette sig. Skift koden under Indstillinger, hvis den er kommet ud.</p>
       <p class="code-show">${esc(S.settings.invite_code)}</p>
       <div class="btn-row"><button class="btn dark sm" data-act="copy" data-text="${esc(link)}">Kopiér invitationslink</button><button class="btn ghost sm" data-act="copy" data-text="${esc(S.settings.invite_code)}">Kopiér kode</button></div></div>
