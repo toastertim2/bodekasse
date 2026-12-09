@@ -477,3 +477,7 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 /* iOS 26-fejl i hjemmeskærm-apps: på korte sider sidder bundmenuen (position: fixed; bottom: 0) for højt,
    fordi iOS bruger et lavere vindue, når siden ikke kan rulle. Siden gøres altid mindst lige så høj som skærmen. */
 .ios-app body { min-height: calc(100lvh + env(safe-area-inset-top)); }
+/* Smal topkant på alle sider undtagen Hjem */
+.top.slim { min-height: 6px; }
+.top.slim + .main { padding-top: 26px; }
+.ios-app .top.slim { padding-top: calc(env(safe-area-inset-top) + 12px); }

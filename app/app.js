@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.15';
+const VERSION = '1.9.16';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -235,6 +235,8 @@ function fixRows() {
   });
 }
 function header() {
+  // Kun Hjem har den store topbjælke med navn og profil; de andre sider får en smal grøn kant (Tims ønske).
+  if (ui.tab !== 'hjem') return `<header class="top awning slim" aria-hidden="true"></header>`;
   return `<header class="top awning"><div class="top-in"><a class="brand" href="#hjem">${LOGO}<span>${APP_NAME}</span></a>
     <button class="me-btn" data-act="profile" aria-label="Min profil">${avatar(me().id, me().name, "me-av")}</button></div></header>`;
 }
