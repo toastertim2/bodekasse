@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -533,7 +533,7 @@ function socialBar(f) {
 const canEdit = (f) => f.status === 'pending' ? (f.proposer_id === me().id || me().can_council)
   : f.status === 'approved' && me().can_council && f.recipient_id !== me().id && !objPending(f);
 function fineCard(f, opts = {}) {
-  const st = fineState(f), calc = calcLine(f), self = f.recipient_id === f.proposer_id, auto = !f.proposer_id;
+  const st = fineState(f), calc = calcLine(f), auto = !f.proposer_id;
   const actions = [], op = objPending(f);
   if (opts.actions === false) { /* ingen knapper */ } else {
   if (f.status === 'pending' && f.proposer_id === me().id) actions.push(`<button class="btn ghost sm" data-act="edit-fine" data-id="${esc(f.id)}">Ret</button>`, `<button class="btn ghost sm" data-act="withdraw-fine" data-id="${esc(f.id)}">Træk tilbage</button>`);
@@ -556,7 +556,8 @@ function fineCard(f, opts = {}) {
   if (f.status === 'annulled') decided = `${isDeleted(f) ? 'Slettet' : 'Annulleret'} af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
   if (f.status === 'withdrawn') decided = `Trukket tilbage af ${esc(nm(f.proposer_id))} ${esc(fmtWhen(f.decided_at))}`;
   const pct = f.status === 'approved' ? Math.min(100, Math.round(100 * (f.paid_amount || 0) / f.amount)) : 0;
-  const from = auto ? 'Automatisk' : self ? '' : `Fra ${esc(nm(f.proposer_id))}`;
+  // Ens på alle kort (Tims ønske): "X fik" og "Fra Y", også når man har givet sig selv bøden.
+  const from = auto ? 'Automatisk' : `Fra ${esc(nm(f.proposer_id))}`;
   const given = `${from ? from + ' · ' : ''}${from ? 'givet' : 'Givet'} ${esc(fmtWhen(f.created_at))}`;
   const happened = f.happened_on && f.created_at && f.happened_on !== localISO(new Date(f.created_at)) ? ` · skete ${esc(fmtDate(f.happened_on))}` : '';
   const search = lc([nm(f.recipient_id), auto ? 'automatisk' : nm(f.proposer_id), f.title, f.reason].join(' '));
@@ -564,7 +565,7 @@ function fineCard(f, opts = {}) {
   // Hvem der godkendte/afviste/slettede, og noten, vises kun inde i bøden (Tims ønske), ikke på kortene i listerne.
   const full = !tap;
   return `<article class="slip st-${st.key}${tap ? ' tap' : ''}" data-s="${esc(search)}"${tap ? ` data-act="open-fine" data-id="${esc(f.id)}"` : ''}>
-    <div class="slip-top"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">${self ? 'gav sig selv' : 'fik'}</span></div><div class="slip-amt">${kr(f.amount)}</div></div>
+    <div class="slip-top"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">fik</span></div><div class="slip-amt">${kr(f.amount)}</div></div>
     <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}
     ${f.reason ? `<p class="slip-reason">${esc(f.reason)}</p>` : ''}
     <div class="slip-meta"><span>${given}${happened}</span><span class="stamp ${st.key}">${st.stamp}</span></div>
