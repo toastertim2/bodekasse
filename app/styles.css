@@ -590,3 +590,24 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .todo-s { display: block; font-weight: 600; font-size: 13px; opacity: .8; }
 .todo-foot { margin: 8px 4px 0; font-size: 12.5px; color: var(--muted); }
 .todo-card .todo .arrow { font-size: 26px; line-height: 1; font-weight: 900; }
+
+/* v1.13: fortryd, senest brugte, afstemning, ugens bøde, streaks */
+.undo-btn { margin-top: 14px; }
+#give-recent .mini-h { margin: 10px 2px 6px; }
+#give-recent .rows.recent { margin-bottom: 4px; }
+.confirm-all { margin-bottom: 10px; }
+.box-form { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
+.box-form .field { flex: 1 1 180px; margin: 0; }
+.box-form .err { flex-basis: 100%; }
+.box-ok { margin: 8px 0; padding: 9px 12px; border-radius: 12px; background: var(--green-soft); font-weight: 800; }
+.box-off { margin: 8px 0; padding: 9px 12px; border-radius: 12px; background: var(--amber-soft); font-weight: 800; }
+.week-fine { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 18px; border: 1.5px solid var(--line);
+  background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; box-shadow: var(--shadow); }
+.week-fine .trophy { font-size: 30px; line-height: 1; }
+.week-fine .grow { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.week-fine .t { font-weight: 900; overflow-wrap: anywhere; }
+.week-fine .s { font-size: 13px; color: var(--muted); }
+.week-fine .num { font-weight: 900; white-space: nowrap; }
+.streak { margin-top: 4px; font-weight: 800; color: var(--orange); }
+.streak.cold { color: var(--muted); font-weight: 600; font-size: 14px; }
+.streak-news { display: grid; gap: 2px; width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }

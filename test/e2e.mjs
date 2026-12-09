@@ -575,7 +575,7 @@ await mp.click('form[data-form=login] button[type=submit]'); await mp.waitForSel
 await mp.waitForTimeout(500);
 await mp.click('.me-btn'); await mp.waitForSelector('#push-sec .prefs');
 const prefBoxes = await mp.$$eval('#push-sec [data-pref]', bs => bs.map(b => [b.dataset.pref, b.checked]));
-assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true, opgoerelse: true, naevnt: true, reaktion: false }, JSON.stringify(prefBoxes));
+assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true, opgoerelse: true, naevnt: true, reaktion: false, ugens: true, streak: true }, JSON.stringify(prefBoxes));
 await mp.check('#push-sec [data-pref=kommentar]');
 await mp.waitForSelector('.toast.show');
 assert.equal((await db.query(`select push_prefs->>'kommentar' k from bk.profiles where name = 'Mette K'`)).rows[0].k, 'true');
@@ -735,7 +735,44 @@ await shot(tim, 'naevn-kommentar');
 await tim.click('.sheet .x');
 step('Tal på app-ikonet passer med serveren, "Giv bøde" fra en persons side, og @nævn i kommentarer');
 
-// 20. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
+// 20. Fortryd, senest brugte bøder, Godkend alle og afstemning af kassen, ugens bøde og streaks
+await tim.goto(`${BASE}/#giv`); await tim.reload(); await tim.waitForSelector('#give-people');
+await tim.click('#give-people [data-act=give-to]:has-text("Kasper")');
+await tim.waitForSelector('#give-recent .row');
+await tim.fill('[data-filter="#give-types"]', 'radio'); await tim.waitForTimeout(100);
+assert.ok(await tim.isHidden('#give-recent'), 'senest brugte skjules, mens man søger');
+await tim.fill('[data-filter="#give-types"]', ''); await tim.dispatchEvent('[data-filter="#give-types"]', 'input');
+await shot(tim, 'senest-brugte');
+await tim.click('#give-recent .row');
+const undoneBefore = (await db.query('select count(*)::int n from bk.fines where undone')).rows[0].n;
+await tim.click('form[data-form=give] button[type=submit]');
+await tim.waitForSelector('[data-act=give-undo]');
+assert.match(await tim.textContent('[data-act=give-undo]'), /Fortryd \(\d+\)/);
+await shot(tim, 'fortryd');
+await tim.click('[data-act=give-undo]'); await tim.waitForSelector('.toast.show:has-text("fortrudt")');
+assert.equal((await db.query('select count(*)::int n from bk.fines where undone')).rows[0].n, undoneBefore + 1, 'bøden er fortrudt');
+await tim.waitForSelector('.picked:has-text("Kasper")');
+await db.query(`insert into bk.reactions (fine_id, user_id, emoji) select f.id, p.id, '🔥' from bk.fines f, bk.profiles p
+  where f.status = 'approved' and not f.undone and p.name = 'Kasper' order by f.id desc limit 1 on conflict do nothing`);
+await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.week-fine');
+assert.match(await tim.textContent('.week-fine'), /fik .*🔥 1/s);
+await tim.locator('.week-fine').scrollIntoViewIfNeeded(); await shot(tim, 'ugens-boede');
+await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');
+await tim.click('#saldo-list .row:has-text("Mette")'); await tim.waitForSelector('.sheet .streak');
+await tim.click('.sheet .x');
+for (const [n, a] of [['Anders B', 11], ['Mette K', 22]]) await db.query(`insert into bk.payments (user_id, amount, status, created_by) select id, $2, 'reported', id from bk.profiles where name = $1`, [n, a]);
+await kasper.goto(`${BASE}/#styring-kasse`); await kasper.reload(); await kasper.waitForSelector('[data-act=confirm-all]');
+const expected = (await db.query(`select sum(amount)::int s from bk.payments where (status = 'confirmed' and method = 'mobilepay') or status = 'reported'`)).rows[0].s;
+await kasper.fill('form[data-form=box-count] input[name=amount]', String(expected));
+await kasper.click('form[data-form=box-count] button[type=submit]'); await kasper.waitForSelector('.box-ok');
+assert.match(await kasper.textContent('.box-ok'), /stemmer med alle de meldte/);
+await kasper.locator('#box-check').scrollIntoViewIfNeeded(); await shot(kasper, 'afstem-kassen');
+await kasper.click('.confirm-all'); await kasper.waitForSelector('.sheet [data-act=confirm-all-go]');
+await kasper.click('.sheet [data-act=confirm-all-go]'); await kasper.waitForSelector('.toast.show:has-text("godkendt")');
+assert.equal((await db.query(`select count(*)::int n from bk.payments where status = 'reported'`)).rows[0].n, 0, 'alle meldte er godkendt');
+step('Fortryd, senest brugte bøder, Godkend alle og afstemning, ugens bøde og streaks');
+
+// 21. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
 const UA = {
   safari17: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
   safari26: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1',

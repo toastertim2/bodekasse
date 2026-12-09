@@ -806,3 +806,67 @@ test('tal på app-ikonet, @nævn i kommentarer og besked om reaktioner', async (
   await call(U.Søren, 'react_fine', { p_fine: pend, p_emoji: '👍' });
   assert.deepEqual((await inbox()).map(r => [r.name, r.title]), [['Bodil', 'Søren reagerede 👍']], 'modtageren får ikke besked om sin egen reaktion');
 });
+
+test('fortryd, afstemning af kassen, ugens bøde og streaks', async () => {
+  const code = (await q('select invite_code from bk.settings'))[0].invite_code;
+  for (const n of ['Ulla', 'Viggo']) await signup(n, code, `${randomUUID()}@firma.dk`);
+  const sub = (n) => ({ p_endpoint: `https://push.example.com/${n}`, p_p256dh: 'B'.repeat(87), p_auth: 'a'.repeat(22) });
+  for (const n of ['Ulla', 'Viggo']) await call(U[n], 'save_push_sub', sub(n));
+  const inbox = async () => (await q(`select p.name, q.title, q.body, q.result from bk.push_queue q join bk.profiles p on p.id = q.user_id order by q.id`));
+
+  // 1. Fortryd: kun giveren, kun lige efter, og bøden forsvinder helt
+  const ids = [await give(U.Tim, U.Ulla, 'Fejl'), await give(U.Tim, U.Viggo, 'Fejl')];
+  await rejects(call(U.Ulla, 'undo_fines', { p_ids: ids }), /kan ikke fortrydes/);
+  assert.equal(await call(U.Tim, 'undo_fines', { p_ids: ids }), 2);
+  const st = await call(U.Tim, 'app_state');
+  assert.ok(!st.fines.some(f => ids.map(String).includes(String(f.id))), 'fortrudte bøder vises ikke');
+  assert.equal(st.people.find(p => p.id === U.Ulla).balance, 0);
+  await rejects(call(U.Tim, 'undo_fines', { p_ids: ids }), /kan ikke fortrydes/);
+  const late = await give(U.Tim, U.Ulla, 'For sent at fortryde');
+  await q(`update bk.fines set created_at = now() - interval '1 minute' where id = $1`, [late]);
+  await rejects(call(U.Tim, 'undo_fines', { p_ids: [late] }), /kan ikke fortrydes/);
+  await call(U.Tim, 'annul_fine', { p_id: late, p_note: 'Ryd op i testen' });
+
+  // 4. Afstemning: kun kassereren (og admin)
+  await rejects(call(U.Ulla, 'save_box_count', { p_amount: 100 }), /Kun kassereren/);
+  await rejects(call(U.Kasper, 'save_box_count', { p_amount: -5 }), /Skriv beløbet/);
+  await call(U.Kasper, 'save_box_count', { p_amount: 1234 });
+  assert.equal((await call(U.Kasper, 'app_state')).settings.box_count_amount, 1234);
+  assert.equal((await call(U.Ulla, 'app_state')).settings.box_count_amount, null, 'kun kassereren ser afstemningen');
+  const p1 = await call(U.Ulla, 'report_payment', { p_amount: 10, p_note: '' }) ?? (await q(`select id from bk.payments where user_id = $1 order by id desc limit 1`, [U.Ulla]))[0].id;
+  const p2 = await call(U.Viggo, 'report_payment', { p_amount: 20, p_note: '' }) ?? (await q(`select id from bk.payments where user_id = $1 order by id desc limit 1`, [U.Viggo]))[0].id;
+  await rejects(call(U.Ulla, 'confirm_payments', { p_ids: [p1, p2] }), /Kun kassereren/);
+  assert.equal(await call(U.Kasper, 'confirm_payments', { p_ids: [p1, p2] }), 2);
+  assert.deepEqual((await q(`select status from bk.payments where id = any($1::bigint[]) order by id`, [[p1, p2]])).map(r => r.status), ['confirmed', 'confirmed']);
+  await rejects(call(U.Kasper, 'confirm_payments', { p_ids: [p1] }), /venter ikke længere/);
+
+  // 10. Streak: bødefri i mindst 14 dage -> alle andre får besked, når den bliver brudt
+  await q(`update bk.profiles set created_at = now() - interval '30 days' where id = $1`, [U.Viggo]);
+  await q('truncate bk.push_queue');
+  const sb = await give(U.Tim, U.Viggo, 'Streak brydes');
+  let box = (await inbox()).filter(r => r.title === 'Streak brudt 💥');
+  assert.ok(box.length >= 1 && box.every(r => r.name !== 'Viggo'), JSON.stringify(box));
+  assert.match(box[0].body, /^Viggo var bødefri i 30 dage, men fik nu "Glemt radio"\.$/);
+  await q('truncate bk.push_queue');
+  await give(U.Tim, U.Viggo, 'Igen samme dag');
+  assert.equal((await inbox()).filter(r => r.title === 'Streak brudt 💥').length, 0, 'kun når en lang streak brydes');
+  // Fortryder man bøden lige efter, stoppes beskeder, der ikke er sendt endnu
+  await q('truncate bk.push_queue');
+  await q(`update bk.profiles set created_at = now() - interval '30 days' where id = $1`, [U.Ulla]);
+  const oops = await give(U.Tim, U.Ulla, 'Ups');
+  await call(U.Tim, 'undo_fines', { p_ids: [oops] });
+  assert.ok((await inbox()).filter(r => r.title === 'Streak brudt 💥').every(r => r.result === 'fortrudt'));
+
+  // 9. Ugens bøde: flest reaktioner i sidste uge -> alle får besked, én gang
+  await q(`update bk.fines set created_at = date_trunc('week', now()) - interval '3 days' where id = $1`, [sb]);
+  for (const n of ['Ulla', 'Mette', 'Kurt']) await call(U[n], 'react_fine', { p_fine: sb, p_emoji: '😂' });
+  await q(`update bk.settings set weekly_sent = null`);
+  await q('truncate bk.push_queue');
+  assert.ok((await q('select bk.run_weekly_fine() n'))[0].n >= 3);
+  box = await inbox();
+  assert.ok(box.every(r => r.title === 'Ugens bøde 🏆'));
+  assert.equal(box[0].body, 'Viggo fik "Glemt radio" og fik 3 reaktioner.');
+  assert.equal((await q('select bk.run_weekly_fine() n'))[0].n, 0, 'kun én gang pr. uge');
+  const prefs = (await call(U.Ulla, 'push_info')).prefs;
+  assert.deepEqual([prefs.ugens, prefs.streak], [true, true]);
+});
