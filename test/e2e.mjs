@@ -273,6 +273,15 @@ assert.ok(csv.startsWith('\ufeffNr;Givet;Skete;Modtager'), csv.slice(0, 60));
 assert.ok(csv.includes('Det var en joke') && csv.includes('Afvist'), 'regnearket har afvisningen');
 await tim.waitForSelector('.backup-line:has-text("Sidst hentet")');
 assert.ok((await db.query('select last_export_at from bk.settings')).rows[0].last_export_at, 'hentningen bliver husket');
+assert.match(await tim.textContent('.backup-line'), /Næste påmindelse/);
+assert.equal(await tim.evaluate(() => localStorage.getItem('bk.export-pending')), '', 'hentningen er gemt på serveren');
+await tim.click('.snooze [data-act=export-snooze][data-d="7"]'); await tim.waitForSelector('.toast.show:has-text("udskudt")');
+assert.equal(Number((await db.query(`select round(extract(epoch from export_next_at - now()) / 86400) d from bk.settings`)).rows[0].d), 7, 'udskudt en uge');
+// Nåede kaldet ikke frem (iPhone sætter appen på pause, når filen åbner), prøves det igen ved næste start
+await db.query(`update bk.settings set last_export_at = null, export_next_at = now()`);
+await tim.evaluate(() => localStorage.setItem('bk.export-pending', '1'));
+await tim.reload(); await tim.waitForSelector('[data-act=export]'); await tim.waitForTimeout(600);
+assert.ok((await db.query('select last_export_at from bk.settings')).rows[0].last_export_at, 'hentningen bliver gemt ved næste start');
 await shot(tim, 'regneark');
 await tim.goto(`${BASE}/#hjem`); await tim.waitForSelector('.balance');
 assert.equal(await tim.locator('.tip:has-text("Tid til backup")').count(), 0, 'påmindelsen forsvinder, når regnearket er hentet');

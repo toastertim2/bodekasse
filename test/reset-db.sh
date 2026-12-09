@@ -34,3 +34,5 @@ run supabase/migrations/015b_rettigheder.sql
 run supabase/migrations/016_ret_godkendt.sql
 run supabase/migrations/017_flere_reaktioner.sql
 run supabase/migrations/018_ikon_naevn_reaktion.sql
+run supabase/migrations/019_udskyd_backup.sql
+run supabase/migrations/019b_rettigheder.sql

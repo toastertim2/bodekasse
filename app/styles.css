@@ -575,3 +575,7 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .slip-links { display: inline-flex; flex-wrap: wrap; gap: 0 14px; margin-left: auto; }
 .slip-links .linkbtn { padding: 4px 0; font-size: 13.5px; white-space: nowrap; }
 .slip-foot > .slip-links:first-child { margin-left: 0; }
+.backup-line p { margin: 0; }
+.snooze { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.snooze .chip { min-height: 34px; padding: 0 12px; font-size: 14px; }
+.snooze .small { flex-basis: 100%; }

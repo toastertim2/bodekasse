@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.11.1';
+const VERSION = '1.11.2';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -124,6 +124,7 @@ async function load(opts = {}) {
     if (opts.quiet && busyUI()) dirty = true; else render();
     if (S.me.must_change_password && !ui.pwAsked) { ui.pwAsked = true; sheetChangePassword(true); }
     pushCheck();
+    if (S.me.is_admin && store.get('export-pending') === '1') markExport();
     syncAvatars();
     liveStart();
   } catch (e) {
@@ -1006,15 +1007,24 @@ function exportAge() {
   const t = S.settings.last_export_at;
   return t ? Math.floor((Date.now() - new Date(t).getTime()) / 86400000) : null;
 }
+/* Er det tid til backup? Styres af export_next_at (hent = +14 dage, udskyd = +1/7/14 dage). */
+function exportDue() {
+  const n = S.settings.export_next_at;
+  if (n) return Date.parse(n) <= Date.now();
+  const age = exportAge();
+  return age === null || age >= 14;
+}
 function backupTip() {
   const age = exportAge();
-  if (age !== null && age < 14) return '';
+  if (!exportDue()) return '';
   return `<div class="tip warn"><h3>Tid til backup</h3><p>${age === null ? 'Du har ikke hentet regnearket endnu.' : `Det er ${age} dage siden, du hentede regnearket.`} Hent "Alle bøder" og "Alle betalinger", og gem dem et sikkert sted.</p><a class="linkbtn" href="#styring-regneark">Gå til Regneark ›</a></div>`;
 }
 function viewExport() {
   const age = exportAge();
   return `<h1 class="page-title">Regneark</h1><p class="lead">Hent alt som regneark, fx som ekstra sikkerhedskopi. Filerne kan åbnes i Excel, Numbers og Google Sheets.</p>
-    <p class="backup-line${age === null || age >= 14 ? ' due' : ''}">${age === null ? 'Du har ikke hentet regnearket endnu.' : `Sidst hentet ${esc(fmtWhen(S.settings.last_export_at))}.`} Du får en påmindelse, når der er gået 14 dage.</p>
+    <div class="backup-line${exportDue() ? ' due' : ''}"><p>${age === null ? 'Du har ikke hentet regnearket endnu.' : `Sidst hentet ${esc(fmtWhen(S.settings.last_export_at))}.`}
+      ${S.settings.export_next_at ? (exportDue() ? 'Det er tid til backup.' : `Næste påmindelse: ${esc(fmtDate(localISO(new Date(S.settings.export_next_at))))}.`) : 'Du får en påmindelse, når der er gået 14 dage.'}</p>
+      ${'export_next_at' in S.settings ? `<div class="snooze"><span class="small muted">Udskyd påmindelsen:</span>${[[1, '1 dag'], [7, '1 uge'], [14, '14 dage']].map(([d, l]) => `<button class="chip" data-act="export-snooze" data-d="${d}">${l}</button>`).join('')}</div>` : ''}</div>
     <div class="rows">
       <button class="row" data-act="export" data-k="boeder"><span class="grow"><span class="t">Alle bøder</span><span class="s">${plural(S.fines.length, 'bøde', 'bøder')} med status, beløb, betalt og hvem der gjorde hvad</span></span><span class="r">Hent</span></button>
       <button class="row" data-act="export" data-k="betalinger"><span class="grow"><span class="t">Alle betalinger</span><span class="s">${plural(S.payments.length, 'betaling', 'betalinger')} med status og hvem der bekræftede</span></span><span class="r">Hent</span></button>
@@ -1048,12 +1058,29 @@ function exportCsv(kind) {
   };
   const text = '\ufeff' + [head, ...rows].map(r => r.map(cell).join(';')).join('\r\n');
   const name = { boeder: 'boeder', betalinger: 'betalinger', saldo: 'saldo' }[kind] + '-' + localISO() + '.csv';
+  // Markér hentningen FØR filen åbnes: på iPhone (hjemmeskærm) åbner regnearket i et vindue,
+  // der sætter appen på pause, så et kald bagefter nåede aldrig frem. Mislykkes det, prøves igen ved næste start.
+  if (me().is_admin) { store.set('export-pending', '1'); markExport(); }
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url; a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
   toast(`${name} er hentet`);
-  if (me().is_admin) api('mark_export').then((t) => { S.settings.last_export_at = t || new Date().toISOString(); if (ui.tab === 'styring' && ui.sub === 'regneark' && !busyUI()) render(); }).catch(() => {});
+}
+async function markExport() {
+  try {
+    const t = await api('mark_export');
+    store.set('export-pending', '');
+    S.settings.last_export_at = t || new Date().toISOString();
+    S.settings.export_next_at = new Date(Date.now() + 14 * 86400000).toISOString();
+    if (!busyUI()) render();
+  } catch (_) { /* prøves igen ved næste start */ }
+}
+async function snoozeExport(days) {
+  const t = await api('snooze_export', { p_days: days });
+  S.settings.export_next_at = t;
+  toast(`Påmindelsen er udskudt til ${fmtDate(localISO(new Date(t)))}`);
+  render();
 }
 /* Automatiske bøder den 1. i måneden: sen betaling og Artigbøden. */
 function autoFineSection(o) {
@@ -1774,6 +1801,7 @@ document.addEventListener('click', (ev) => {
     });
     case 'area-delete': return busy(el, async () => { await api('admin_delete_area', { p_id: Number(id) }); await after('Området er slettet'); });
     case 'export': return exportCsv(el.dataset.k);
+    case 'export-snooze': return busy(el, () => snoozeExport(Number(el.dataset.d)).catch(e => toast(e.message, 'err')));
     case 'run-late-fee': if (!el.dataset.confirmed) return sheetConfirm('Giv bøden for sen betaling nu?', 'Alle, der skylder penge lige nu, får bøden. Det sker kun én gang pr. måned.', 'run-late-fee', '', '', 'Giv bøden');
       return busy(el, async () => { const n = await api('admin_run_late_fees'); await after(n ? `${plural(n, 'bøde', 'bøder')} givet` : 'Ingen skyldte penge'); });
     case 'run-artig': if (!el.dataset.confirmed) return sheetConfirm('Giv Artigbøden nu?', 'Alle, der ikke fik nogen bøde af en kollega i sidste måned, får Artigbøden. Det sker kun én gang pr. måned.', 'run-artig', '', '', 'Giv bøden');

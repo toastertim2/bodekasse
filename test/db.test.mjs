@@ -693,21 +693,28 @@ test('backup-påmindelse hver 14. dag og månedens opgørelse', async () => {
   await q('truncate bk.push_queue');
   const inbox = async () => (await q(`select p.name, q.title, q.body, q.url from bk.push_queue q join bk.profiles p on p.id = q.user_id order by q.id`));
   const run = async (fn) => (await q(`select bk.${fn}() as n`))[0].n;
-  // Lige oprettet: ingen påmindelse før der er gået 14 dage
-  assert.equal(await run('run_export_reminder'), 0);
-  await q(`update bk.settings set export_reminded_at = now() - interval '15 days', last_export_at = null`);
+  // Aldrig hentet: påmindelse med det samme, derefter igen om 7 dage
   assert.ok(await run('run_export_reminder') >= 1);
   let box = await inbox();
   assert.deepEqual(box.map(r => [r.name.split(' ')[0], r.title, r.url]), [['Tim', 'Tid til backup', '#styring-regneark']]);
   assert.match(box[0].body, /ikke hentet regnearket endnu/);
-  assert.equal(await run('run_export_reminder'), 0, 'kun én gang pr. 14 dage');
-  await q(`update bk.settings set export_reminded_at = now() - interval '20 days'`);
+  assert.equal(await run('run_export_reminder'), 0, 'ikke igen samme dag');
+  const next = async () => (await q(`select round(extract(epoch from export_next_at - now()) / 86400) d from bk.settings`))[0].d;
+  assert.equal(Number(await next()), 7);
+  // Udskyd: kun admin, 1-60 dage
+  await rejects(call(U.Anders, 'snooze_export', { p_days: 1 }), /Kun admin/);
+  await rejects(call(U.Tim, 'snooze_export', { p_days: 0 }), /mellem 1 og 60/);
+  await call(U.Tim, 'snooze_export', { p_days: 1 });
+  assert.equal(Number(await next()), 1);
+  // Hentet: næste om 14 dage, og admin ser begge tider
   await call(U.Tim, 'mark_export');
+  assert.equal(Number(await next()), 14);
   assert.equal(await run('run_export_reminder'), 0, 'hentet for nylig: ingen påmindelse');
   const st = await call(U.Tim, 'app_state');
-  assert.ok(st.settings.last_export_at, 'admin ser hvornår der sidst blev hentet');
-  assert.equal((await call(U.Anders, 'app_state')).settings.last_export_at, null);
-  await q(`update bk.settings set last_export_at = now() - interval '16 days', export_reminded_at = now() - interval '16 days'`);
+  assert.ok(st.settings.last_export_at && st.settings.export_next_at, 'admin ser hvornår der sidst blev hentet og næste påmindelse');
+  const sa = (await call(U.Anders, 'app_state')).settings;
+  assert.equal(sa.last_export_at, null); assert.equal(sa.export_next_at, null);
+  await q(`update bk.settings set last_export_at = now() - interval '16 days', export_next_at = now() - interval '2 days'`);
   await q('truncate bk.push_queue');
   await run('run_export_reminder');
   assert.match((await inbox())[0].body, /Det er 16 dage siden/);
