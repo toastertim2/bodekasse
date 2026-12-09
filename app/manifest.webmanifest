@@ -1,13 +1,13 @@
 {
-  "name": "Bødekassen",
-  "short_name": "Bødekassen",
-  "description": "Arbejdspladsens bødekasse",
+  "name": "Områdets Bødekasse",
+  "short_name": "Bødekasse",
+  "description": "Områdets bødekasse",
   "lang": "da",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#d4311f",
-  "theme_color": "#d4311f",
+  "background_color": "#1d7a33",
+  "theme_color": "#1d7a33",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

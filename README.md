@@ -1,4 +1,4 @@
-# Bødekassen
+# Områdets Bødekasse
 
 En lille webapp til arbejdspladsens bødekasse. Den åbnes i browseren på telefonen og kan lægges på hjemmeskærmen som en app.
 

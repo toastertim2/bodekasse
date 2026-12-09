@@ -1,8 +1,9 @@
-/* Bødekassen – selve appen. Al logik om hvem der må hvad ligger i databasen; her vises det bare. */
+/* Områdets Bødekasse – selve appen. Al logik om hvem der må hvad ligger i databasen; her vises det bare. */
 (() => {
 'use strict';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
+const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -162,13 +163,13 @@ function render() {
   dirty = false;
   if (!sb) return;
   if (!session) return renderAuth();
-  if (!S) { appEl.innerHTML = '<div class="boot"><p class="boot-title">Bødekassen</p><p class="boot-sub">Henter&nbsp;…</p></div>'; return; }
+  if (!S) { appEl.innerHTML = `<div class="boot">${SUN}<p class="boot-title">${APP_NAME}</p><p class="boot-sub">Henter&nbsp;…</p></div>`; return; }
   if (ui.tab === 'styring' && !hasRoles()) ui.tab = 'hjem';
   const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewSaldo, styring: viewAdmin };
   appEl.innerHTML = header() + `<main class="main" id="main">${views[ui.tab]()}</main>` + tabbar();
 }
 function header() {
-  return `<header class="top"><div class="top-in"><a class="brand" href="#hjem">Bødekassen</a>
+  return `<header class="top awning"><div class="top-in"><a class="brand" href="#hjem">${SUN}<span>${APP_NAME}</span></a>
     <button class="me-btn" data-act="profile" aria-label="Min profil">${esc(initials(me().name))}</button></div></header>`;
 }
 function tabbar() {
@@ -179,23 +180,28 @@ function tabbar() {
     `<a class="tab${ui.tab === k ? ' on' : ''}" href="#${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span>${k === 'styring' && badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('')}</div></nav>`;
 }
 function renderMessage(title, text, withLogout) {
-  appEl.innerHTML = `<div class="auth"><div class="auth-hero"><h1>Bødekassen</h1></div><div class="auth-card">
+  appEl.innerHTML = `<div class="auth"><div class="auth-hero awning">${FLAGS}<h1>${APP_NAME}</h1></div><div class="auth-card">
     <h2>${esc(title)}</h2><p class="lead" style="margin-top:8px">${esc(text)}</p>
     <div class="btn-row"><button class="btn primary" data-act="retry">Prøv igen</button>${withLogout ? '<button class="btn ghost" data-act="logout">Log ud</button>' : ''}</div></div></div>`;
 }
 
 /* ---------- Log ind og opret ---------- */
-const heroSlip = `<svg viewBox="0 0 260 150" aria-hidden="true">
-  <g transform="rotate(-5 130 80)"><rect x="24" y="26" width="212" height="108" rx="12" fill="#ffd23f"/>
-  <line x1="58" y1="36" x2="58" y2="124" stroke="#18171c" stroke-width="2.5" stroke-dasharray="5 6" opacity=".3"/>
-  <rect x="74" y="48" width="104" height="9" rx="4.5" fill="#18171c" opacity=".22"/><rect x="74" y="66" width="70" height="9" rx="4.5" fill="#18171c" opacity=".22"/>
-  <text x="218" y="118" text-anchor="end" font-family="Archivo,sans-serif" font-weight="800" font-stretch="75%" font-size="34" fill="#18171c">50 kr.</text></g>
-  <g transform="rotate(14 196 44)"><rect x="150" y="22" width="96" height="40" rx="7" fill="none" stroke="#fff" stroke-width="4"/>
-  <text x="198" y="52" text-anchor="middle" font-family="Archivo,sans-serif" font-weight="800" font-stretch="80%" font-size="26" fill="#fff" letter-spacing="1">BØDE</text></g></svg>`;
+const SUN = `<svg class="sun-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="7" fill="#ffc928"/><path d="M16 2v4.5M16 25.5V30M2 16h4.5M25.5 16H30M6.1 6.1l3.2 3.2M22.7 22.7l3.2 3.2M6.1 25.9l3.2-3.2M22.7 9.3l3.2-3.2" stroke="#ffc928" stroke-width="3" stroke-linecap="round"/></svg>`;
+const FLAGS = `<svg class="flags" viewBox="0 0 400 34" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><path d="M0 3Q100 31 200 3T400 3" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(25.0 9.1) rotate(11.9)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(50.0 13.5) rotate(8.0)"/><path d="M-7 0h14l-7 15z" fill="#ffffff" transform="translate(75.0 16.1) rotate(4.0)"/><path d="M-7 0h14l-7 15z" fill="#5bb8ec" transform="translate(100.0 17.0) rotate(0.0)"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(125.0 16.1) rotate(-4.0)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(150.0 13.5) rotate(-8.0)"/><path d="M-7 0h14l-7 15z" fill="#ffffff" transform="translate(175.0 9.1) rotate(-11.9)"/><path d="M-7 0h14l-7 15z" fill="#5bb8ec" transform="translate(225.0 9.1) rotate(11.9)"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(250.0 13.5) rotate(8.0)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(275.0 16.1) rotate(4.0)"/><path d="M-7 0h14l-7 15z" fill="#ffffff" transform="translate(300.0 17.0) rotate(0.0)"/><path d="M-7 0h14l-7 15z" fill="#5bb8ec" transform="translate(325.0 16.1) rotate(-4.0)"/><path d="M-7 0h14l-7 15z" fill="#ffc928" transform="translate(350.0 13.5) rotate(-8.0)"/><path d="M-7 0h14l-7 15z" fill="#d93a26" transform="translate(375.0 9.1) rotate(-11.9)"/></svg>`;
+/* En sol bag en billet med "BØDE" på. Egen tegning, ikke parkens logo. */
+const heroArt = `<svg class="hero-art" viewBox="0 0 300 170" aria-hidden="true">
+  <g transform="translate(214 58)"><circle r="34" fill="#ffc928"/>
+  <g stroke="#ffc928" stroke-width="6" stroke-linecap="round" opacity=".9">${[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map(a => `<line x1="0" y1="-44" x2="0" y2="-56" transform="rotate(${a})"/>`).join('')}</g></g>
+  <defs><clipPath id="hero-tk"><path d="M52 64h186a12 12 0 0 1 12 12v19a12 12 0 0 0 0 24v19a12 12 0 0 1-12 12H52a12 12 0 0 1-12-12v-19a12 12 0 0 0 0-24V76a12 12 0 0 1 12-12z"/></clipPath></defs>
+  <g transform="rotate(-6 145 107)"><g clip-path="url(#hero-tk)"><rect x="40" y="64" width="210" height="86" fill="#fff"/><rect x="40" y="64" width="54" height="86" fill="#d93a26"/>
+  <text x="67" y="116" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="900" font-size="22" fill="#fff" transform="rotate(-90 67 107)">Nº 1</text></g>
+  <line x1="94" y1="68" x2="94" y2="146" stroke="#1d7a33" stroke-width="2.5" stroke-dasharray="5 6" opacity=".45"/>
+  <text x="172" y="111" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="900" font-size="40" fill="#d93a26" letter-spacing="1">BØDE</text>
+  <text x="172" y="137" text-anchor="middle" font-family="Nunito,sans-serif" font-weight="800" font-size="20" fill="#14321f">50 kr.</text></g></svg>`;
 function renderAuth() {
   const signup = ui.auth === 'signup';
   const areas = ui.signupAreas || [];
-  appEl.innerHTML = `<div class="auth"><header class="auth-hero">${heroSlip}<h1>Bødekassen</h1>
+  appEl.innerHTML = `<div class="auth"><header class="auth-hero awning">${FLAGS}${heroArt}<h1>${APP_NAME}</h1>
     <p>Giv bøder til kollegerne, få dem godkendt af bøderådet, og betal med MobilePay.</p>
     ${ui.invite ? '<span class="invited">Du er inviteret</span>' : ''}</header>
     <div class="auth-card">
@@ -291,12 +297,12 @@ function viewHome() {
   const p = mePerson(), bal = p.balance || 0, waiting = p.reported || 0, toPay = Math.max(0, bal - waiting);
   let slip;
   if (bal > 0) {
-    slip = `<section class="balance"><p class="lbl">Du skylder</p><p class="big">${kr(bal)}</p>
+    slip = `<section class="balance ticket-cut"><p class="lbl">Du skylder</p><p class="big">${kr(bal)}</p>
       <p class="sub">Bøder i alt ${kr(p.fined)} · Betalt ${kr(p.paid)}</p>
       ${waiting ? `<span class="wait">${kr(waiting)} venter på kassereren</span>` : ''}
       ${toPay > 0 ? `<div><button class="btn dark" data-act="pay">Betal ${kr(toPay)}</button></div>` : ''}</section>`;
   } else {
-    slip = `<section class="balance zero"><p class="lbl">${bal < 0 ? 'Du har penge til gode' : 'Du skylder ingenting'}</p>
+    slip = `<section class="balance zero ticket-cut"><p class="lbl">${bal < 0 ? 'Du har penge til gode' : 'Du skylder ingenting'}</p>
       <p class="big">${kr(Math.abs(bal))}</p><p class="sub">Bøder i alt ${kr(p.fined)} · Betalt ${kr(p.paid)}</p>
       ${waiting ? `<span class="wait">${kr(waiting)} venter på kassereren</span>` : ''}</section>`;
   }
@@ -313,7 +319,7 @@ function viewHome() {
   }
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if (!standalone && store.get('tip-install') !== 'luk') {
-    tips.push(`<div class="tip"><h3>Læg Bødekassen på hjemmeskærmen</h3><p class="small">iPhone: tryk på Del-knappen i Safari og vælg "Føj til hjemmeskærm". Android: tryk på ⋮ i Chrome og vælg "Føj til startskærm".</p><button class="linkbtn" data-act="tip-close">Luk</button></div>`);
+    tips.push(`<div class="tip"><h3>Læg ${APP_NAME} på hjemmeskærmen</h3><p class="small">iPhone: tryk på Del-knappen i Safari og vælg "Føj til hjemmeskærm". Android: tryk på ⋮ i Chrome og vælg "Føj til startskærm".</p><button class="linkbtn" data-act="tip-close">Luk</button></div>`);
   }
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
@@ -324,7 +330,7 @@ function viewHome() {
     ${myProps.length ? `<section class="sec"><div class="sec-h"><h2>Bøder jeg har givet</h2>${myProps.length > 3 ? '<a href="#boeder" data-act="filter-link" data-f="fra-mig">Se alle</a>' : ''}</div>
       <div class="list">${myProps.slice(0, 3).map(f => fineCard(f)).join('')}</div></section>` : ''}
     ${myPays.length ? `<section class="sec"><div class="sec-h"><h2>Mine betalinger</h2></div><div class="rows">${myPays.slice(0, 8).map(x => payRow(x, true)).join('')}</div></section>` : ''}
-    <p class="foot-note">Bødekassen ${VERSION}</p>`;
+    <p class="foot-note">${APP_NAME} ${VERSION}</p>`;
 }
 const PAY_STATUS = {
   reported: ['Venter på kassereren', 'amber'], confirmed: ['Modtaget', 'teal'], rejected: ['Ikke modtaget', 'red'],
@@ -355,7 +361,7 @@ function fineCard(f, opts = {}) {
   }
   let decided = '';
   if (f.status === 'approved' && f.decided_by) decided = `Godkendt af ${esc(nm(f.decided_by))}${f.decided_by === f.proposer_id && sameMinute(f.decided_at, f.created_at) ? ' med det samme' : ` ${esc(fmtWhen(f.decided_at))}`}`;
-  if (f.status === 'approved' && auto) decided = 'Givet automatisk af Bødekassen';
+  if (f.status === 'approved' && auto) decided = `Givet automatisk af ${APP_NAME}`;
   if (f.status === 'rejected') decided = `Afvist af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
   if (f.status === 'annulled') decided = `Annulleret af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
   if (f.status === 'withdrawn') decided = `Trukket tilbage af ${esc(nm(f.proposer_id))} ${esc(fmtWhen(f.decided_at))}`;
@@ -387,7 +393,7 @@ function draftAmount() {
 function viewGive() {
   if (ui.giveDone) {
     const d = ui.giveDone;
-    return `<div class="done"><h2>${d.approved ? 'Bøden er givet' : 'Forslaget er sendt'}</h2>
+    return `<div class="done ticket-cut"><h2>${d.approved ? 'Bøden er givet' : 'Forslaget er sendt'}</h2>
       <p>${esc(d.name)} · ${esc(d.title)} · ${kr(d.amount)}</p>
       <p class="small" style="margin-top:6px">${d.approved ? 'Den er godkendt med det samme.' : 'Bøderådet skal godkende den, før den tæller.'}</p>
       <div class="btn-row"><button class="btn dark" data-act="give-again">Giv en bøde mere</button><a class="btn ghost" href="#boeder">Se bøderne</a></div></div>`;
@@ -583,7 +589,7 @@ function viewSettings() {
     <section class="sec"><div class="sec-h"><h2>Områder</h2><button class="linkbtn" data-act="edit-area">Tilføj område</button></div>
       ${areas.length ? `<div class="rows">${areas.map(a => `<button class="row" data-act="edit-area" data-id="${esc(a.id)}"><span class="grow"><span class="t">${esc(a.name)}${a.active ? '' : ' <span class="tag">Arkiveret</span>'}</span>
         <span class="s">${plural(S.people.filter(p => String(p.area_id) === String(a.id)).length, 'person', 'personer')}</span></span></button>`).join('')}</div>` : '<p class="empty">Ingen områder.</p>'}</section>
-    <p class="foot-note">Bødekassen ${VERSION} · Data ligger i Supabase i EU</p>`;
+    <p class="foot-note">${APP_NAME} ${VERSION} · Data ligger i Supabase i EU</p>`;
 }
 const REMOVED = { annulled: 'Annulleret', rejected: 'Afvist', withdrawn: 'Trukket tilbage' };
 function viewRemoved() {
@@ -801,7 +807,7 @@ function sheetProfile() {
       <label class="field"><span>Gentag koden</span><input class="inp" name="pw2" type="password" autocomplete="new-password" minlength="8"></label>
       <p class="err" hidden></p><button class="btn ghost block" type="submit">Gem ny kode</button></form></section>
     <section class="sec"><button class="btn danger block" data-act="logout">Log ud</button></section>
-    <p class="foot-note">Bødekassen ${VERSION}</p>`);
+    <p class="foot-note">${APP_NAME} ${VERSION}</p>`);
 }
 function sheetChangePassword(forced) {
   openSheet('pw', 'Vælg din egen kode', `<p class="lead">${forced ? 'Du er logget ind med en midlertidig kode. Vælg din egen, så kun du kender den.' : ''}</p>
@@ -1032,7 +1038,7 @@ async function boot() {
     history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
   }
   if (!cfg.url || !cfg.key || !window.supabase) {
-    appEl.innerHTML = '<div class="auth"><div class="auth-hero"><h1>Bødekassen</h1><p>Appen er ikke sat op endnu. Der mangler forbindelse til databasen (config.js).</p></div></div>';
+    appEl.innerHTML = `<div class="auth"><div class="auth-hero awning"><h1>${APP_NAME}</h1><p>Appen er ikke sat op endnu. Der mangler forbindelse til databasen (config.js).</p></div></div>`;
     return;
   }
   sb = window.supabase.createClient(cfg.url, cfg.key, {

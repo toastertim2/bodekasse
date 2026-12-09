@@ -3,32 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Bødekassen</title>
-<meta name="description" content="Arbejdspladsens bødekasse: giv bøder fra bødelisten, få dem godkendt af bøderådet, og betal med MobilePay.">
+<title>Områdets Bødekasse</title>
+<meta name="description" content="Områdets bødekasse: giv bøder fra bødelisten, få dem godkendt af bøderådet, og betal med MobilePay.">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#d4311f">
+<meta name="theme-color" content="#1d7a33" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14532a" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Bødekassen">
+<meta name="apple-mobile-web-app-title" content="Bødekasse">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="preload" href="fonts/archivo-latin-wdth.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=1.1.1">
+<link rel="preload" href="fonts/nunito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css?v=1.2.0">
 </head>
 <body>
 <div id="app" class="app" aria-live="polite">
   <div class="boot">
-    <p class="boot-title">Bødekassen</p>
+    <svg class="sun-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="7" fill="#ffc928"/><path d="M16 2v4.5M16 25.5V30M2 16h4.5M25.5 16H30M6.1 6.1l3.2 3.2M22.7 22.7l3.2 3.2M6.1 25.9l3.2-3.2M22.7 9.3l3.2-3.2" stroke="#ffc928" stroke-width="3" stroke-linecap="round"/></svg>
+    <p class="boot-title">Områdets Bødekasse</p>
     <p class="boot-sub">Henter&nbsp;…</p>
   </div>
 </div>
 <div id="sheet" class="sheet-wrap" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<noscript><p style="padding:24px">Bødekassen kræver JavaScript. Slå det til i din browser.</p></noscript>
-<script src="config.js?v=1.1.1"></script>
+<noscript><p style="padding:24px">Områdets Bødekasse kræver JavaScript. Slå det til i din browser.</p></noscript>
+<script src="config.js?v=1.2.0"></script>
 <script src="vendor/supabase-2.119.2.js"></script>
-<script src="app.js?v=1.1.1"></script>
+<script src="app.js?v=1.2.0"></script>
 </body>
 </html>

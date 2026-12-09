@@ -1,8 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="0" fill="#d4311f"/>
-  <g transform="rotate(-8 256 256)">
-    <rect x="76" y="150" width="360" height="212" rx="26" fill="#ffd23f"/>
-    <line x1="140" y1="172" x2="140" y2="340" stroke="#18171c" stroke-width="7" stroke-dasharray="14 14" opacity=".3"/>
-    <text x="300" y="300" text-anchor="middle" font-family="Archivo, Arial, sans-serif" font-weight="800" font-stretch="75%" font-size="150" fill="#18171c">kr.</text>
+  <rect width="512" height="512" fill="#1d7a33"/>
+  <g transform="translate(372 146)" fill="#ffc928">
+    <circle r="62"/>
+    <g stroke="#ffc928" stroke-width="16" stroke-linecap="round">
+      <line y1="-82" y2="-104"/><line y1="-82" y2="-104" transform="rotate(45)"/><line y1="-82" y2="-104" transform="rotate(90)"/><line y1="-82" y2="-104" transform="rotate(135)"/>
+      <line y1="-82" y2="-104" transform="rotate(180)"/><line y1="-82" y2="-104" transform="rotate(225)"/><line y1="-82" y2="-104" transform="rotate(270)"/><line y1="-82" y2="-104" transform="rotate(315)"/>
+    </g>
+  </g>
+  <defs><clipPath id="t"><path d="M98 196h316a24 24 0 0 1 24 24v50a28 28 0 0 0 0 56v50a24 24 0 0 1-24 24H98a24 24 0 0 1-24-24v-50a28 28 0 0 0 0-56v-50a24 24 0 0 1 24-24z"/></clipPath></defs>
+  <g transform="rotate(-8 256 298)">
+    <g clip-path="url(#t)"><rect x="74" y="196" width="364" height="204" fill="#fff"/><rect x="74" y="196" width="92" height="204" fill="#d93a26"/></g>
+    <line x1="166" y1="206" x2="166" y2="390" stroke="#1d7a33" stroke-width="7" stroke-dasharray="14 14" opacity=".45"/>
+    <text x="304" y="348" text-anchor="middle" font-family="Nunito, Arial, sans-serif" font-weight="900" font-size="132" fill="#14321f">kr.</text>
   </g>
 </svg>
