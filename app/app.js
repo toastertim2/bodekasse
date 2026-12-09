@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.3';
+const VERSION = '1.9.4';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -875,6 +875,9 @@ function viewLog() {
 const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext;
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+/* iOS 26.1+ lægger en mørk, sløret kant over toppen af appen, når den er åbnet fra hjemmeskærmen.
+   Klassen flytter topbjælkens indhold ned under den (se styles.css). */
+if (isIOS() && isStandalone()) document.documentElement.classList.add('ios-app');
 const pushState = { key: null, devices: 0, sub: null, checked: false, prefs: {} };
 const b64ToBytes = (v) => { const p = '='.repeat((4 - v.length % 4) % 4); const b = atob((v + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
 async function saveSub(sub) {

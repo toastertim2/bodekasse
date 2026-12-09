@@ -589,6 +589,17 @@ const im = await iphone(UA.messenger);
 assert.match(await im.textContent('.iosg'), /Åbn i Safari/);
 assert.ok(await im.$('.iosg [data-act=copy]'));
 await shot(im, 'iphone-messenger');
+// Åbnet fra hjemmeskærmen på iPhone: ingen vejledning, og topbjælken rykkes ned under iOS' mørke kant
+const appCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'da-DK', userAgent: UA.safari26 });
+await appCtx.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }); });
+const ia = await appCtx.newPage(); ia.on('pageerror', e => errors.push(`iPhone-app: ${e.message}`));
+await ia.goto(BASE); await ia.waitForSelector('.auth'); await ia.waitForTimeout(300);
+assert.equal(await ia.$('#ios-guide'), null, 'ingen vejledning i appen fra hjemmeskærmen');
+assert.ok(await ia.evaluate(() => document.documentElement.classList.contains('ios-app')));
+await ia.fill('input[name=email]', 'mette@test.dk'); await ia.fill('input[name=password]', 'hemmelig123');
+await ia.click('form[data-form=login] button[type=submit]'); await ia.waitForSelector('.balance');
+assert.ok(await ia.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.top')).paddingTop) >= 30), 'topbjælken er rykket ned');
+await shot(ia, 'iphone-app-top');
 const android = await phone('Android');
 await android.goto(BASE); await android.waitForSelector('.auth'); await android.waitForTimeout(300);
 assert.equal(await android.$('#ios-guide'), null, 'ingen iPhone-vejledning på Android');
