@@ -226,6 +226,16 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .stat span { font-size: 13px; color: var(--muted); font-weight: 800; }
 .subnav { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px 16px; padding: 2px 16px 8px; scrollbar-width: none; }
 .subnav::-webkit-scrollbar { display: none; }
+.chips, .subnav { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.more-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+.more-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
+.more-l.more-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+/* Med mus (computer) kan man ikke swipe: så brydes knapperne over flere linjer i stedet. */
+@media (hover: hover) and (pointer: fine) {
+  .chips, .subnav { flex-wrap: wrap; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  .subnav { margin: 0 0 16px; padding: 2px 0 8px; }
+}
 
 /* ---------- Giv bøde ---------- */
 .step { margin-top: 24px; }

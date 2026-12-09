@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -167,6 +167,29 @@ function render() {
   if (ui.tab === 'styring' && !hasRoles()) ui.tab = 'hjem';
   const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewSaldo, styring: viewAdmin };
   appEl.innerHTML = header() + `<main class="main" id="main">${views[ui.tab]()}</main>` + tabbar();
+  fixRows();
+}
+/* Rækker med knapper (filtre og Styring-menuen): på telefonen swiper man sidelæns.
+   Rækken husker, hvor langt man har swipet, den valgte knap holdes synlig,
+   og en blød kant viser, når der er flere knapper til siden. */
+const rowScroll = {};
+function fixRows() {
+  appEl.querySelectorAll('.chips, .subnav').forEach((row, i) => {
+    const key = `${ui.tab}:${i}`;
+    if (rowScroll[key] != null) row.scrollLeft = rowScroll[key];
+    const on = row.querySelector('.on');
+    if (on) {
+      const r = row.getBoundingClientRect(), o = on.getBoundingClientRect();
+      if (o.left < r.left || o.right > r.right) row.scrollLeft += (o.left + o.width / 2) - (r.left + r.width / 2);
+    }
+    const edge = () => {
+      row.classList.toggle('more-l', row.scrollLeft > 4);
+      row.classList.toggle('more-r', row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
+      rowScroll[key] = row.scrollLeft;
+    };
+    edge();
+    row.addEventListener('scroll', edge, { passive: true });
+  });
 }
 function header() {
   return `<header class="top awning"><div class="top-in"><a class="brand" href="#hjem">${SUN}<span>${APP_NAME}</span></a>

@@ -311,6 +311,38 @@ const overflow = await np.evaluate(() => document.documentElement.scrollWidth - 
 assert.ok(overflow <= 0, 'intet vandret overløb på 320px: ' + overflow);
 await np.screenshot({ path: `${OUT}99-smal-320.png` });
 
+// 13. Rækker med knapper: på telefonen kan man swipe, og den valgte knap holdes synlig.
+//     Med mus (computer) brydes de over flere linjer, så intet bliver skåret af.
+const rowInfo = (page, sel) => page.$eval(sel, row => {
+  const r = row.getBoundingClientRect(), on = row.querySelector('.on')?.getBoundingClientRect();
+  const all = [...row.children].map(c => c.getBoundingClientRect());
+  return { cls: row.className, over: row.scrollWidth - row.clientWidth, onVisible: !on || (on.left >= r.left - 1 && on.right <= r.right + 1),
+           allVisible: all.every(c => c.left >= r.left - 1 && c.right <= r.right + 1), lines: new Set(all.map(c => Math.round(c.top))).size };
+});
+await np.goto(`${BASE}/#boeder`); await np.waitForSelector('.chips');
+let ri = await rowInfo(np, '.chips');
+assert.ok(ri.over > 0 && /more-r/.test(ri.cls), 'filtrene kan swipes og viser en kant: ' + JSON.stringify(ri));
+await np.click('.chips .chip:last-child'); await np.waitForTimeout(150);
+ri = await rowInfo(np, '.chips');
+assert.ok(ri.onVisible && /more-l/.test(ri.cls), 'den valgte sidste knap er synlig: ' + JSON.stringify(ri));
+await np.goto(`${BASE}/#styring-regneark`); await np.waitForSelector('.subnav');
+ri = await rowInfo(np, '.subnav');
+assert.ok(ri.onVisible, 'Styring-menuen viser den valgte side: ' + JSON.stringify(ri));
+await np.screenshot({ path: `${OUT}99-smal-menu.png` });
+const desk = await browser.newContext({ viewport: { width: 640, height: 800 }, locale: 'da-DK', colorScheme: 'dark' });
+const dp = await desk.newPage();
+await dp.goto(BASE); await dp.fill('input[name=email]', 'tim@test.dk'); await dp.fill('input[name=password]', 'hemmelig123');
+await dp.click('form[data-form=login] button[type=submit]'); await dp.waitForSelector('.balance');
+await dp.goto(`${BASE}/#boeder`); await dp.waitForSelector('.chips');
+ri = await rowInfo(dp, '.chips');
+assert.ok(ri.allVisible && ri.over <= 0, 'computer: alle filtre ses: ' + JSON.stringify(ri));
+await dp.screenshot({ path: `${OUT}99-computer-filtre.png` });
+await dp.goto(`${BASE}/#styring-raad`); await dp.waitForSelector('.subnav');
+ri = await rowInfo(dp, '.subnav');
+assert.ok(ri.allVisible && ri.over <= 0, 'computer: hele Styring-menuen ses: ' + JSON.stringify(ri));
+await dp.screenshot({ path: `${OUT}99-computer-styring.png` });
+step('Knaprækker kan swipes på telefonen og ses helt på computeren');
+
 console.log('Konsolfejl:', errors.length ? errors : 'ingen');
 await browser.close();
 await db.end();
