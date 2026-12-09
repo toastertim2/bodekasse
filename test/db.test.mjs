@@ -733,3 +733,62 @@ test('backup-påmindelse hver 14. dag og månedens opgørelse', async () => {
   await run('run_monthly_summary');
   assert.ok(!(await inbox()).some(r => r.name.startsWith('Mette')));
 });
+
+test('tal på app-ikonet, @nævn i kommentarer og besked om reaktioner', async () => {
+  const code = (await q('select invite_code from bk.settings'))[0].invite_code;
+  for (const n of ['Bodil', 'Bodil Hansen', 'Søren']) await signup(n, code, `${randomUUID()}@firma.dk`);
+  const badge = async (id) => (await q('select bk.badge_count($1) as n', [id]))[0].n;
+  const sub = (n) => ({ p_endpoint: `https://push.example.com/${encodeURIComponent(n)}`, p_p256dh: 'B'.repeat(87), p_auth: 'a'.repeat(22) });
+  for (const n of ['Bodil', 'Bodil Hansen', 'Søren']) await call(U[n], 'save_push_sub', sub(n));
+
+  // Ikonet: egne bøder, der ikke er betalt, og ting man skal tage sig af
+  assert.equal(await badge(U.Søren), 0);
+  const timBefore = await badge(U.Tim), kasperBefore = await badge(U.Kasper);
+  const pend = await give(U.Bodil, U.Søren, 'Venter', false);
+  assert.equal(await badge(U.Søren), 0, 'en bøde, der venter, skal ikke betales endnu');
+  assert.equal(await badge(U.Tim), timBefore + 1, 'admin skal tage stilling til forslaget');
+  await call(U.Tim, 'decide_fine', { p_id: pend, p_approve: true });
+  const f2 = await give(U.Tim, U.Søren, 'Igen');
+  assert.equal(await badge(U.Søren), 2);
+  assert.equal(await badge(U.Tim), timBefore);
+  await call(U.Søren, 'report_payment', { p_amount: 50, p_note: '' });
+  assert.equal(await badge(U.Søren), 1, 'meldt betalt tæller som klaret');
+  assert.equal(await badge(U.Kasper), kasperBefore + 1, 'kassereren skal bekræfte betalingen');
+  await call(U.Søren, 'object_fine', { p_id: f2, p_reason: 'Uenig' });
+  assert.equal(await badge(U.Søren), 0, 'en bøde med indsigelse skal ikke betales nu');
+  await call(U.Søren, 'withdraw_objection', { p_id: f2 });
+
+  // @nævn: fulde navn, eller fornavn hvis det er entydigt; ikke dobbelt besked
+  const ment = async (t) => (await q('select bk.mentioned($1) as m', [t]))[0].m.sort();
+  assert.deepEqual(await ment('@Bodil Hansen ser du det?'), [U['Bodil Hansen']]);
+  assert.deepEqual(await ment('@bodil og @Bodil Hansen'), [U.Bodil, U['Bodil Hansen']].sort());
+  assert.deepEqual(await ment('Hej @Søren!'), [U.Søren]);
+  assert.deepEqual(await ment('mail@Sørensen.dk og @Sørens'), []);
+  assert.deepEqual(await ment('ingen snabel-a'), []);
+  await q('truncate bk.push_queue');
+  await call(U['Bodil Hansen'], 'add_comment', { p_fine: f2, p_body: 'Se lige her @Bodil og @Søren' });
+  const inbox = async () => (await q(`select p.name, q.title, q.body from bk.push_queue q join bk.profiles p on p.id = q.user_id order by p.name`));
+  assert.deepEqual((await inbox()).map(r => [r.name, r.title]),
+    [['Bodil', 'Bodil Hansen nævnte dig'], ['Søren', 'Bodil Hansen nævnte dig']], 'Søren får kun én besked, selv om han fik bøden');
+  await call(U.Bodil, 'save_push_prefs', { p_prefs: JSON.stringify({ naevnt: false }) });
+  await q('truncate bk.push_queue');
+  await call(U.Søren, 'add_comment', { p_fine: f2, p_body: '@Bodil stop' });
+  assert.deepEqual(await inbox(), [], 'slået fra: ingen besked');
+
+  // Reaktioner: fra fra start; slår man det til, får modtager og giver besked første gang
+  assert.equal((await call(U.Søren, 'push_info')).prefs.reaktion, false);
+  await q('truncate bk.push_queue');
+  await call(U.Bodil, 'react_fine', { p_fine: pend, p_emoji: '😂' });
+  assert.deepEqual(await inbox(), []);
+  for (const n of ['Søren', 'Bodil']) await call(U[n], 'save_push_prefs', { p_prefs: JSON.stringify({ reaktion: true }) });
+  await call(U['Bodil Hansen'], 'react_fine', { p_fine: pend, p_emoji: '🔥' });
+  assert.deepEqual((await inbox()).map(r => [r.name, r.title, r.body]), [
+    ['Bodil', 'Bodil Hansen reagerede 🔥', 'På bøden "Glemt radio", som du gav Søren'],
+    ['Søren', 'Bodil Hansen reagerede 🔥', 'På din bøde "Glemt radio"']]);
+  await q('truncate bk.push_queue');
+  await call(U['Bodil Hansen'], 'react_fine', { p_fine: pend, p_emoji: '🔥' });
+  await call(U['Bodil Hansen'], 'react_fine', { p_fine: pend, p_emoji: '🔥' });
+  assert.deepEqual(await inbox(), [], 'ikke igen, når man tager den af og på');
+  await call(U.Søren, 'react_fine', { p_fine: pend, p_emoji: '👍' });
+  assert.deepEqual((await inbox()).map(r => [r.name, r.title]), [['Bodil', 'Søren reagerede 👍']], 'modtageren får ikke besked om sin egen reaktion');
+});

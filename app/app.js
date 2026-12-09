@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.10.2';
+const VERSION = '1.11.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -119,6 +119,7 @@ async function load(opts = {}) {
     S = await withTimeout(api('app_state'), 20000);
     index();
     lastLoad = Date.now();
+    updateBadge();
     if (!ui.give) ui.give = newDraft();
     if (opts.quiet && busyUI()) dirty = true; else render();
     if (S.me.must_change_password && !ui.pwAsked) { ui.pwAsked = true; sheetChangePassword(true); }
@@ -175,6 +176,24 @@ const objPending = (f) => { const o = objOf(f); return o && o.status === 'pendin
 const canObject = (f) => f.recipient_id === me().id && f.status === 'approved' && !objOf(f);
 const canJudge = (f) => me().can_elder && !!objPending(f) && f.recipient_id !== me().id && f.proposer_id !== me().id;
 const toJudge = () => S.fines.filter(canJudge);
+/* Ting, man skal tage sig af i Styring (samme tal som på fanen). */
+const myTodo = () => toDecide().length + toJudge().length + toConfirm().length + removedNew().length;
+/* Egne godkendte bøder, der ikke er dækket af betalinger (også meldte), ældste først.
+   Bøder med en indsigelse, der venter, tæller ikke. Samme regel som bk.badge_count på serveren. */
+function toPayCount() {
+  const p = mePerson(), covered = (p.paid || 0) + (p.reported || 0);
+  const t = (f) => Date.parse(f.decided_at || f.created_at) || 0;
+  let cum = 0;
+  return S.fines.filter(f => f.recipient_id === me().id && f.status === 'approved')
+    .sort((a, b) => (t(a) - t(b)) || (a.id - b.id))
+    .filter(f => (cum += f.amount) > covered && !objPending(f)).length;
+}
+/* Tallet på app-ikonet (hjemmeskærmen). Push-beskeder sætter det også, når appen er lukket. */
+function updateBadge() {
+  if (!('setAppBadge' in navigator)) return;
+  const n = S && S.me ? myTodo() + toPayCount() : 0;
+  try { (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch (_) { /* ikke understøttet */ }
+}
 const DOUBLE_MAX = 20000;
 /* Det, man selv mangler at betale, minus det man har meldt betalt og bøder med en indsigelse, der venter. */
 function myFrozen() {
@@ -256,7 +275,7 @@ function header() {
 function tabbar() {
   const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Brugere']];
   if (hasRoles()) items.push(['styring', 'Styring']);
-  const badge = toDecide().length + toJudge().length + toConfirm().length + removedNew().length;
+  const badge = myTodo();
   return `<nav class="tabs" aria-label="Menu"><div class="tabs-in">${items.map(([k, l]) =>
     `<a class="tab${ui.tab === k ? ' on' : ''}" href="#${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span>${k === 'styring' && badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('')}</div></nav>`;
 }
@@ -1151,6 +1170,8 @@ function pushKinds() {
     ['paamindelse', 'Påmindelse om at betale', 'Dagen før d. 1., hvis du skylder penge.'],
     ['betaling', 'Betaling tjekket', 'Når kassereren har tjekket din betaling.'],
     ['kommentar', 'Kommentarer', 'Når nogen skriver om en bøde, du har fået, givet eller kommenteret.'],
+    ['naevnt', 'Når nogen nævner dig', 'Når nogen skriver @ og dit navn i en kommentar.'],
+    ['reaktion', 'Reaktioner', 'Når nogen reagerer med en emoji på en bøde, du har fået eller givet.'],
     ['givet', 'Bøder du har givet', 'Når dit forslag bliver godkendt eller afvist.']];
   if (me().can_council) k.push(['forslag', 'Nye forslag', 'Forslag, som bøderådet skal godkende.']);
   if (me().is_cashier || me().is_admin) k.push(['kasse', 'Nye betalinger', 'Betalinger, som kassereren skal tjekke.']);
@@ -1364,6 +1385,53 @@ function sheetDecide(f, ok) {
       <p class="err" hidden></p>
       <button class="btn ${ok ? 'ok' : 'danger'} block" type="submit">${ok ? 'Godkend' : 'Afvis'}</button></form>`);
 }
+/* @nævn: "@Fulde Navn", eller "@Fornavn", hvis ingen andre aktive har det fornavn (som på serveren). */
+function mentionLabels() {
+  const act = activePeople(), first = (n) => n.split(' ')[0], cnt = new Map();
+  act.forEach(p => cnt.set(lc(first(p.name)), (cnt.get(lc(first(p.name))) || 0) + 1));
+  const l = [];
+  act.forEach(p => { l.push([p.name, p.id]); if (first(p.name) !== p.name && cnt.get(lc(first(p.name))) === 1) l.push([first(p.name), p.id]); });
+  return l.sort((a, b) => b[0].length - a[0].length);
+}
+function withMentions(text) {
+  const s = String(text || '');
+  if (!s.includes('@')) return esc(s);
+  const labels = mentionLabels();
+  let out = '', i = 0, last = 0;
+  while ((i = s.indexOf('@', i)) !== -1) {
+    const rest = lc(s.slice(i + 1));
+    const hit = labels.find(([n]) => rest.startsWith(lc(n)) && !/[\p{L}\p{N}]/u.test(rest.charAt(n.length)));
+    if (hit) {
+      out += esc(s.slice(last, i)) + `<b class="ment${hit[1] === me().id ? ' me' : ''}">@${esc(s.substr(i + 1, hit[0].length))}</b>`;
+      i += hit[0].length + 1; last = i;
+    } else i++;
+  }
+  return out + esc(s.slice(last));
+}
+/* Forslag mens man skriver: "@" + begyndelsen af et navn lige før markøren. */
+function mentionQuery(ta) {
+  const before = ta.value.slice(0, ta.selectionStart || 0);
+  const m = before.match(/(^|\s)@([\p{L}\p{N}\- ]{0,25})$/u);
+  return m ? { q: m[2], start: before.length - m[2].length - 1 } : null;
+}
+function mentionSuggest(ta) {
+  const list = ta.parentElement && $('.ment-list', ta.parentElement);
+  if (!list) return;
+  const m = mentionQuery(ta), q = m ? lc(m.q) : null;
+  const hits = m ? activePeople().filter(p => p.id !== me().id && (lc(p.name).startsWith(q) || lc(p.name).split(' ').some(w => w.startsWith(q)))).slice(0, 5) : [];
+  list.hidden = !hits.length;
+  list.innerHTML = hits.map(p => `<button type="button" class="ment-opt" role="option" data-act="mention" data-id="${esc(p.id)}">${avatar(p.id, p.name, 'av sm')}<span>${esc(p.name)}</span></button>`).join('');
+}
+function pickMention(el) {
+  const form = el.closest('form'), ta = form && $('textarea', form), p = P.get(el.dataset.id);
+  if (!ta || !p) return;
+  const m = mentionQuery(ta) || { start: ta.selectionStart || ta.value.length, q: '' };
+  const end = m.start + 1 + m.q.length, ins = '@' + p.name + ' ';
+  ta.value = ta.value.slice(0, m.start) + ins + ta.value.slice(end);
+  const pos = m.start + ins.length;
+  ta.focus(); ta.setSelectionRange(pos, pos);
+  mentionSuggest(ta);
+}
 /* Bøden i stort: knapper, reaktioner og kommentarer. */
 function sheetFine(f, focus) {
   ui.sheetFine = f.id;
@@ -1376,8 +1444,8 @@ function sheetFine(f, focus) {
       <div class="rx-pick" role="group" aria-label="Reagér på bøden">${EMOJI.map(e => { const c = rx.filter(r => r.emoji === e).length; return `<button class="rx big${mine.has(e) ? ' on' : ''}" data-act="react" data-id="${esc(f.id)}" data-e="${e}" aria-pressed="${mine.has(e)}">${e}${c ? ` <b>${c}</b>` : ''}</button>`; }).join('')}</div>
       ${who.length ? `<p class="small muted" style="margin-top:8px">${who.map(([e, l]) => `${e} ${esc(l.join(', '))}`).join(' · ')}</p>` : ''}</section>
     <section class="sec" id="cmts"><h3 class="mini-h">Kommentarer${cm.length ? ` (${cm.length})` : ''}</h3>
-      ${cm.length ? `<div class="cmts">${cm.map(c => `<div class="cmt"><span class="av">${esc(initials(nm(c.user_id)))}</span><div class="grow"><p class="cmt-h"><b>${esc(nm(c.user_id))}</b> <span class="muted">${esc(fmtWhen(c.created_at))}</span></p><p class="cmt-b">${esc(c.body)}</p></div>${c.user_id === me().id || me().is_admin ? `<button class="linkbtn small" data-act="hide-comment" data-id="${esc(c.id)}" data-f="${esc(f.id)}">Fjern</button>` : ''}</div>`).join('')}</div>` : '<p class="muted small">Ingen kommentarer endnu.</p>'}
-      <form data-form="comment" data-id="${esc(f.id)}" class="cmt-form" novalidate><textarea class="inp" name="body" maxlength="500" rows="2" placeholder="Skriv en kommentar" aria-label="Skriv en kommentar"></textarea><p class="err" hidden></p><button class="btn primary" type="submit">Send</button></form></section>`);
+      ${cm.length ? `<div class="cmts">${cm.map(c => `<div class="cmt"><span class="av">${esc(initials(nm(c.user_id)))}</span><div class="grow"><p class="cmt-h"><b>${esc(nm(c.user_id))}</b> <span class="muted">${esc(fmtWhen(c.created_at))}</span></p><p class="cmt-b">${withMentions(c.body)}</p></div>${c.user_id === me().id || me().is_admin ? `<button class="linkbtn small" data-act="hide-comment" data-id="${esc(c.id)}" data-f="${esc(f.id)}">Fjern</button>` : ''}</div>`).join('')}</div>` : '<p class="muted small">Ingen kommentarer endnu.</p>'}
+      <form data-form="comment" data-id="${esc(f.id)}" class="cmt-form" novalidate><textarea class="inp" name="body" maxlength="500" rows="2" placeholder="Skriv en kommentar. Skriv @ for at nævne nogen" aria-label="Skriv en kommentar" data-mention></textarea><div class="ment-list" role="listbox" aria-label="Nævn en kollega" hidden></div><p class="err" hidden></p><button class="btn primary" type="submit">Send</button></form></section>`);
   const box = $('.sheet', sheetEl);
   if (keep != null && box) box.scrollTop = keep;
   if (focus === 'comment' || focus === 'end') { const c = $('#cmts', sheetEl); if (c) c.scrollIntoView({ block: focus === 'end' ? 'end' : 'start' }); }
@@ -1480,7 +1548,8 @@ function sheetPerson(id) {
   if (me().is_admin && !isMe && avSrc(id)) admin += `<div class="btn-row"><button class="btn ghost sm" data-act="avatar-clear" data-id="${esc(id)}">Fjern profilbillede</button></div>`;
   openSheet('person', p.name, `<div class="who-head">${avatar(id, p.name, 'av huge')}<div><p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p></div></div>
     <div class="stats" style="margin-top:12px"><div class="stat"><span>${p.balance < 0 ? 'Til gode' : 'Skylder'}</span><b>${kr(Math.abs(p.balance || 0))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(p.paid)}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(p.fined)}</b></div></div>
-    ${me().can_cash ? `<button class="btn primary block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${isMe ? 'dig selv' : esc(p.name.split(' ')[0])}</button>` : ''}
+    ${p.active && (!isMe || S.settings.allow_self_fine) ? `<button class="btn primary block give-p" data-act="give-person" data-id="${esc(id)}">${isMe ? 'Giv dig selv en bøde' : `Giv ${esc(p.name.split(' ')[0])} en bøde`}</button>` : ''}
+    ${me().can_cash ? `<button class="btn ${p.active && (!isMe || S.settings.allow_self_fine) ? 'ghost' : 'primary'} block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${isMe ? 'dig selv' : esc(p.name.split(' ')[0])}</button>` : ''}
     ${admin}
     ${fineHistory(id, fines)}
     ${pays.length ? `<section class="sec"><div class="sec-h"><h2>Betalinger</h2></div><div class="rows">${pays.map(x => payRow(x, false).replace('</div>', '') + (me().can_cash && x.status === 'confirmed' ? `<button class="btn ghost sm" data-act="cancel-pay" data-id="${esc(x.id)}">Fortryd</button>` : '') + '</div>').join('')}</div></section>` : ''}`);
@@ -1592,6 +1661,8 @@ const findFine = (id) => S.fines.find(f => String(f.id) === String(id));
 const findPay = (id) => S.payments.find(x => String(x.id) === String(id));
 const intOf = (v) => { const n = parseInt(String(v || '').replace(/\D/g, ''), 10); return Number.isFinite(n) ? n : NaN; };
 
+// Tryk på et navn i @-listen må ikke lukke tastaturet.
+document.addEventListener('mousedown', (ev) => { if (ev.target.closest && ev.target.closest('.ment-list')) ev.preventDefault(); });
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
@@ -1600,7 +1671,7 @@ document.addEventListener('click', (ev) => {
   switch (act) {
     case 'close-sheet': return closeSheet();
     case 'retry': S = null; render(); return load();
-    case 'logout': return busy(el, async () => { await pushDisable().catch(() => {}); pushState.checked = false; await sb.auth.signOut().catch(() => {}); session = null; S = null; ui.give = null; closeSheet(true); render(); });
+    case 'logout': return busy(el, async () => { await pushDisable().catch(() => {}); pushState.checked = false; await sb.auth.signOut().catch(() => {}); session = null; S = null; ui.give = null; updateBadge(); closeSheet(true); render(); });
     case 'push-on': return busy(el, async () => {
       try { await pushEnable(); } catch (e) { if (ui.sheetKind === 'profile') { const er = $('#push-sec .err'); if (er) { er.textContent = e.message; er.hidden = false; return; } } throw e; }
       toast('Notifikationer er slået til');
@@ -1656,6 +1727,11 @@ document.addEventListener('click', (ev) => {
     case 'avatar-clear': return busy(el, async () => { await api('admin_clear_avatar', { p_user: id }); delete AVATARS[id]; await syncAvatars(); toast('Billedet er fjernet'); sheetPerson(id); });
     case 'person': return sheetPerson(id);
     case 'copy': return copy(el.dataset.text || '');
+    case 'give-person':
+      ui.giveDone = null; if (!ui.give) ui.give = newDraft();
+      ui.give.to = id; ui.give.more = (ui.give.more || []).filter(x => x !== id); ui.give.approve = true;
+      closeSheet(true); go('giv'); setTimeout(() => scrollToStep(2), 80); return;
+    case 'mention': return pickMention(el);
     case 'give-to': ui.give.to = id; ui.give.more = (ui.give.more || []).filter(x => x !== id); ui.give.approve = true; render(); return scrollToStep(2);
     case 'give-type': ui.give.type = Number(id); ui.give.qty = 1; ui.give.custom = false; ui.give.amount = ''; render(); return scrollToStep(3);
     case 'give-clear': ui.give[el.dataset.k] = null; if (el.dataset.k === 'to') ui.give.more = []; return render();
@@ -1712,6 +1788,7 @@ document.addEventListener('input', (ev) => {
     const box = $('#fine-results'); if (box) box.innerHTML = fineResults(applyFineQuery(filterFines(ui.filter)));
     return;
   }
+  if (el.dataset.mention !== undefined) { mentionSuggest(el); return; }
   if (el.dataset.editQty !== undefined) {
     const n = intOf(el.value), a = el.form && el.form.elements.amount;
     if (a && n > 0) a.value = n * Number(el.dataset.base);

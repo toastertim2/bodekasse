@@ -547,3 +547,15 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .fold-b .empty { margin: 0; }
 .more-link { margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) { .fold .chev { transition: none; } }
+
+/* v1.11: @nævn i kommentarer og "Giv bøde" fra en person */
+.give-p { margin-top: 12px; }
+.give-p + .btn { margin-top: 8px; }
+.ment { color: var(--green); font-weight: 900; }
+.ment.me { background: var(--green-soft); border-radius: 6px; padding: 0 3px; }
+.ment-list { display: grid; gap: 2px; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; padding: 4px; box-shadow: 0 6px 18px rgba(0, 0, 0, .12); }
+.ment-list[hidden] { display: none; }
+.ment-opt { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink); font: 800 15px/1.2 var(--font); text-align: left; cursor: pointer; }
+.ment-opt:hover, .ment-opt:focus-visible { background: var(--soft); }
+.ment-opt .av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--green-soft); color: var(--green); font: 900 12px/1 var(--font); }

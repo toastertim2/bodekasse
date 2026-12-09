@@ -3,12 +3,18 @@
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
+// Tallet på app-ikonet (iPhone 16.4+ og Android/Chrome). Serveren sender det med hver besked.
+async function setBadge(n) {
+  if (typeof n !== 'number' || !self.navigator || !('setAppBadge' in self.navigator)) return;
+  try { if (n > 0) await self.navigator.setAppBadge(n); else await self.navigator.clearAppBadge(); } catch (_) { /* ikke understøttet */ }
+}
+
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data ? e.data.text() : '' }; }
   const opts = { body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: d.url || './' }, lang: 'da' };
   if (d.tag) { opts.tag = d.tag; opts.renotify = true; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Områdets Bødekasse', opts));
+  e.waitUntil(Promise.all([self.registration.showNotification(d.title || 'Områdets Bødekasse', opts), setBadge(d.badge)]));
 });
 
 self.addEventListener('notificationclick', (e) => {

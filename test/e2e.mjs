@@ -566,7 +566,7 @@ await mp.click('form[data-form=login] button[type=submit]'); await mp.waitForSel
 await mp.waitForTimeout(500);
 await mp.click('.me-btn'); await mp.waitForSelector('#push-sec .prefs');
 const prefBoxes = await mp.$$eval('#push-sec [data-pref]', bs => bs.map(b => [b.dataset.pref, b.checked]));
-assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true, opgoerelse: true }, JSON.stringify(prefBoxes));
+assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true, opgoerelse: true, naevnt: true, reaktion: false }, JSON.stringify(prefBoxes));
 await mp.check('#push-sec [data-pref=kommentar]');
 await mp.waitForSelector('.toast.show');
 assert.equal((await db.query(`select push_prefs->>'kommentar' k from bk.profiles where name = 'Mette K'`)).rows[0].k, 'true');
@@ -683,7 +683,46 @@ await anders2.reload(); await anders2.waitForSelector('.fold[data-fold=givet]');
 assert.notEqual(await anders2.getAttribute('.fold[data-fold=givet]', 'open'), null, 'et åbnet kort bliver ved med at være åbent');
 step('Ret en bøde (giveren mens den venter, bøderådet når den er godkendt), og kort på Hjem man kan åbne');
 
-// 19. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
+// 19. Tal på app-ikonet, "Giv bøde" fra en persons side og @nævn i kommentarer
+const fakeBadge = () => { window.__badge = null; navigator.setAppBadge = async (n) => { window.__badge = n; }; navigator.clearAppBadge = async () => { window.__badge = 0; }; };
+const dbBadge = async (name) => (await db.query(`select bk.badge_count(id) n from bk.profiles where name = $1`, [name])).rows[0].n;
+for (const [page, name] of [[tim, 'Tim'], [anders2, 'Anders B'], [kasper, 'Kasper']]) {
+  await page.addInitScript(fakeBadge);
+  await page.goto(`${BASE}/#hjem`); await page.reload(); await page.waitForSelector('.balance');
+  await page.waitForFunction(() => window.__badge !== null);
+  assert.equal(await page.evaluate(() => window.__badge), await dbBadge(name), `${name}: samme tal i appen som i push-beskederne`);
+}
+assert.ok(await dbBadge('Tim') + await dbBadge('Anders B') > 0, 'der er noget at vise');
+await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');
+await tim.click('#saldo-list .row:has-text("Kasper")'); await tim.waitForSelector('.sheet [data-act=give-person]');
+assert.equal((await tim.textContent('.sheet [data-act=give-person]')).trim(), 'Giv Kasper en bøde');
+await shot(tim, 'person-giv-boede');
+await tim.click('.sheet [data-act=give-person]'); await tim.waitForSelector('.picked');
+assert.equal(new URL(tim.url()).hash, '#giv');
+assert.match(await tim.textContent('.picked'), /Kasper/);
+assert.equal(await tim.$('.sheet-wrap:not([hidden]) .sheet'), null, 'arket er lukket');
+await tim.click('.picked [data-act=give-clear]');
+await tim.goto(`${BASE}/#boeder`); await tim.waitForSelector('.slip');
+await tim.locator('.slip .social1').first().click(); await tim.waitForSelector('.sheet .cmt-form');
+await db.query('truncate bk.push_queue');
+await tim.click('.sheet .cmt-form textarea'); await tim.keyboard.type('Hej @Met');
+await tim.waitForSelector('.sheet .ment-list:not([hidden]) .ment-opt');
+assert.deepEqual(await tim.$$eval('.sheet .ment-opt', bs => bs.map(b => b.lastElementChild.textContent.trim())), ['Mette K']);
+await shot(tim, 'naevn-forslag');
+await tim.click('.sheet .ment-opt');
+assert.equal(await tim.inputValue('.sheet .cmt-form textarea'), 'Hej @Mette K ');
+assert.ok(await tim.$('.sheet .ment-list[hidden]'), 'listen lukker, når man har valgt');
+await tim.keyboard.type('kig lige her');
+await tim.click('.sheet .cmt-form button[type=submit]');
+await tim.waitForSelector('.sheet .cmt-b .ment');
+assert.equal(await tim.textContent('.sheet .cmt-b .ment'), '@Mette K');
+const mq = (await db.query(`select q.title from bk.push_queue q join bk.profiles p on p.id = q.user_id where p.name = 'Mette K'`)).rows.map(r => r.title);
+assert.deepEqual(mq, ['Tim nævnte dig'], 'Mette får én besked om, at hun er nævnt');
+await shot(tim, 'naevn-kommentar');
+await tim.click('.sheet .x');
+step('Tal på app-ikonet passer med serveren, "Giv bøde" fra en persons side, og @nævn i kommentarer');
+
+// 20. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
 const UA = {
   safari17: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
   safari26: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1',

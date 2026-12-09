@@ -63,7 +63,10 @@ Deno.serve(async (req) => {
       if (!jobs.length) break;
       for (const j of jobs) {
         const subs = await sql`select id, endpoint, p256dh, auth from bk.push_subs where user_id = ${j.user_id} and active`;
-        const payload = JSON.stringify({ title: j.title, body: j.body, url: APP_URL + (j.url || ''), tag: j.tag || '' });
+        // Tallet på app-ikonet: det, personen skal tage sig af lige nu (bk.badge_count).
+        let badge: number | undefined;
+        try { badge = Number((await sql`select bk.badge_count(${j.user_id}) as n`)[0]?.n ?? 0); } catch { badge = undefined; }
+        const payload = JSON.stringify({ title: j.title, body: j.body, url: APP_URL + (j.url || ''), tag: j.tag || '', badge });
         const results: string[] = [];
         for (const s of subs) {
           let status = 0;
