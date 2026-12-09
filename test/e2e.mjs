@@ -132,14 +132,16 @@ await anders.click('form[data-form=give] button[type=submit]');
 await anders.waitForSelector('.done');
 step('Anders har givet to bøder');
 
-// 6. Mette (bøderåd) godkender Anders' forslag, men kan ikke godkende sin egen
+// 6. Mette (bøderåd) godkender Anders' forslag. Sin egen bøde må hun godkende, men ikke afvise
 await mette.reload(); await mette.waitForSelector('.page-title');
 assert.ok(await mette.isVisible('a.todo[href="#styring-raad"]'), 'rådet ser opgaven på forsiden');
 await shot(mette, 'mette-forside', true);
 await mette.click('a.todo[href="#styring-raad"]');
 await mette.waitForSelector('.slip');
 const metteOwn = mette.locator('.slip:has-text("Kom 12 minutter")');
-assert.equal(await metteOwn.locator('[data-act=decide]').count(), 0, 'Mette kan ikke godkende sin egen bøde');
+assert.equal(await metteOwn.locator('[data-act=decide][data-ok="0"]').count(), 0, 'Mette kan ikke afvise sin egen bøde');
+assert.equal(await metteOwn.locator('[data-act=decide][data-ok="1"]').count(), 1, 'Mette må godkende sin egen bøde');
+assert.match(await metteOwn.locator('.slip-meta').textContent(), /Fra Anders B · givet i dag kl\. \d\d\.\d\d/, 'tidspunkt vises');
 await shot(mette, 'boederaad', true);
 await mette.click('.slip:has-text("Smed halvdelen") [data-act=decide][data-ok="1"]');
 await mette.fill('.sheet input[name=amount]', '20');
@@ -152,7 +154,6 @@ await mette.click('a.tab[href="#giv"]');
 await mette.click('#give-people .row:has-text("Anders B")');
 await mette.fill('input[data-filter="#give-types"]', 'telefon');
 await mette.click('#give-types .row:visible >> nth=0');
-await mette.fill('textarea[name=reason]', 'Ringede midt i mødet');
 assert.ok(await mette.isChecked('input[name=approve]'));
 await mette.click('form[data-form=give] button[type=submit]');
 await mette.waitForSelector('.done');
@@ -210,6 +211,48 @@ await anders.click('#saldo-list .row:has-text("Mette K")');
 await shot(anders, 'person-saldo');
 await anders.click('.sheet .x');
 step('Saldo og status passer');
+
+// 10b. Afvisning kræver en begrundelse og ses under Fjernede bøder
+await anders.click('a.tab[href="#giv"]');
+await anders.click('[data-act=give-again]').catch(() => {});
+await anders.fill('input[data-filter="#give-people"]', 'kasp');
+await anders.click('#give-people .row:has-text("Kasper")');
+await anders.fill('input[data-filter="#give-types"]', 'brok');
+await anders.click('#give-types .row:visible >> nth=0');
+await anders.click('form[data-form=give] button[type=submit]');
+await anders.waitForSelector('.done');
+await tim.goto(`${BASE}/#styring-raad`); await tim.reload(); await tim.waitForSelector('.slip');
+await tim.click('.slip:has-text("Kasper") [data-act=decide][data-ok="0"]');
+await tim.click('.sheet button[type=submit]');
+await tim.waitForSelector('.sheet .err:not([hidden])');
+assert.match(await tim.textContent('.sheet .err'), /hvorfor/);
+await tim.fill('.sheet textarea[name=note]', 'Det var en joke');
+await tim.click('.sheet button[type=submit]');
+await tim.waitForSelector('.toast.show');
+await tim.goto(`${BASE}/#styring-fjernet`); await tim.waitForSelector('#removed-list');
+const removed = await tim.textContent('#removed-list');
+assert.match(removed, /Afvist af Tim/); assert.match(removed, /Hvorfor: Det var en joke/);
+await shot(tim, 'fjernede-boeder', true);
+step('Afvisning med begrundelse vises under Fjernede bøder');
+
+// 10c. Regneark og bøde for sen betaling
+await tim.goto(`${BASE}/#styring-regneark`); await tim.waitForSelector('[data-act=export]');
+const [dl] = await Promise.all([tim.waitForEvent('download'), tim.click('[data-act=export][data-k=boeder]')]);
+assert.match(dl.suggestedFilename(), /^boeder-\d{4}-\d\d-\d\d\.csv$/);
+const csv = (await import('node:fs')).readFileSync(await dl.path(), 'utf8');
+assert.ok(csv.startsWith('\ufeffNr;Givet;Skete;Modtager'), csv.slice(0, 60));
+assert.ok(csv.includes('Det var en joke') && csv.includes('Afvist'), 'regnearket har afvisningen');
+await shot(tim, 'regneark');
+await tim.goto(`${BASE}/#styring-indstillinger`); await tim.waitForSelector('form[data-form=late-fee]');
+assert.match(await tim.inputValue('form[data-form=late-fee] select[name=type]'), /\d+/, 'bøden for sen betaling er valgt');
+await tim.click('[data-act=run-late-fee]');
+await tim.click('.sheet [data-act=run-late-fee][data-confirmed="1"]');
+await tim.waitForSelector('.toast.show');
+const late = (await db.query(`select count(*)::int n from bk.fines where proposer_id is null`)).rows[0].n;
+assert.ok(late > 0, 'automatiske bøder er givet');
+await tim.waitForSelector('form[data-form=late-fee]');
+await shot(tim, 'sen-betaling', true);
+step(`Regneark hentet, ${late} bøder for sen betaling givet`);
 
 // 11. Glemt kode: Tim laver midlertidig kode til Anders
 await tim.goto(`${BASE}/#styring-brugere`); await tim.reload(); await tim.waitForSelector('#user-list');

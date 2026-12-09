@@ -145,7 +145,7 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .slip .btn-row { margin-top: 12px; }
 .slip.st-rejected, .slip.st-withdrawn, .slip.st-annulled { opacity: .72; }
 .slip.st-rejected .slip-amt, .slip.st-withdrawn .slip-amt, .slip.st-annulled .slip-amt { text-decoration: line-through; }
-.stamp { display: inline-block; padding: 3px 9px 2px; border: 2.5px solid currentColor; border-radius: 6px; font: 800 14px/1.2 var(--display);
+.stamp { display: inline-block; margin-left: auto; padding: 3px 9px 2px; border: 2.5px solid currentColor; border-radius: 6px; font: 800 14px/1.2 var(--display);
   font-stretch: 82%; text-transform: uppercase; letter-spacing: .04em; transform: rotate(-3deg); white-space: nowrap; }
 .stamp.pending { color: var(--amber); background: var(--amber-soft); }
 .stamp.approved { color: var(--red); }

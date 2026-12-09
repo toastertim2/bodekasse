@@ -10,3 +10,4 @@ su postgres -c "psql -q -c 'drop database if exists bktest' -c 'create database 
 run test/scaffold.sql
 run supabase/migrations/001_bodekasse.sql
 if [ "$1" = "rigtig" ]; then run supabase/migrations/002_boedeliste.sql; else run test/fixtures-examples.sql; fi
+run supabase/migrations/003_tims_svar.sql

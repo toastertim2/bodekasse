@@ -108,20 +108,23 @@ test('roller sættes af admin, og der er altid en admin', async () => {
 });
 
 let fineA, fineSelf, fineByMette;
-test('alle kan foreslå bøder fra listen med begrundelse', async () => {
+test('alle kan foreslå bøder fra listen, begrundelse er valgfri', async () => {
   const types = (await call(U.Anders, 'app_state')).fine_types;
   assert.equal(types.length, 5);
   assert.ok(types.every(t => t.is_example));
   const t = types[0];
-  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'x' }), /begrundelse/);
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'x'.repeat(501) }), /500 tegn/);
   await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 0, p_reason: 'For sent' }), /mellem 1 og 10.000/);
   await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'For sent', p_date: '2999-01-01' }), /fremtiden/);
   await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: 99999, p_quantity: 1, p_amount: 20, p_reason: 'For sent' }), /bødelisten/);
   await rejects(call(U.Anders, 'propose_fine', { p_recipient: randomUUID(), p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'For sent' }), /findes ikke/);
   fineA = await call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 40, p_reason: 'Kom 10 min for sent' });
-  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 40, p_reason: 'Kom 10 min for sent' }), /præcis det samme/);
+  await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 40, p_reason: 'Kom 10 min for sent' }), /præcis den samme/);
   fineSelf = await call(U.Anders, 'propose_fine', { p_recipient: U.Anders, p_type: types[1].id, p_quantity: 1, p_amount: 50, p_reason: 'Jeg glemte kagen' });
   fineByMette = await call(U.Mette, 'propose_fine', { p_recipient: U.Anders, p_type: types[2].id, p_quantity: 1, p_amount: 10, p_reason: 'Ringede midt i mødet' });
+  const noReason = await call(U.Kasper, 'propose_fine', { p_recipient: U.Kurt, p_type: types[4].id, p_quantity: 1, p_amount: 5, p_reason: '' });
+  assert.equal((await q('select reason from bk.fines where id = $1', [noReason]))[0].reason, '', 'begrundelse kan udelades');
+  await call(U.Kasper, 'withdraw_fine', { p_id: noReason });
   const f = (await q('select * from bk.fines where id = $1', [fineA]))[0];
   assert.equal(f.status, 'pending');
   assert.equal(f.base_amount, 20);
@@ -129,16 +132,18 @@ test('alle kan foreslå bøder fra listen med begrundelse', async () => {
   assert.equal(f.title, t.title);
 });
 
-test('bøderådet godkender (også egne forslag), men ikke bøder til sig selv', async () => {
+test('bøderådet godkender (også bøder til sig selv), afvisning kræver begrundelse', async () => {
   await rejects(call(U.Anders, 'decide_fine', { p_id: fineA, p_approve: true }), /Kun bøderådet/);
   await rejects(call(U.Kasper, 'decide_fine', { p_id: fineA, p_approve: true }), /Kun bøderådet/);
-  await rejects(call(U.Mette, 'decide_fine', { p_id: fineA, p_approve: true }), /til dig selv/);
+  await rejects(call(U.Mette, 'decide_fine', { p_id: fineA, p_approve: false, p_note: 'Nej tak' }), /afvise en bøde til dig selv/);
+  await rejects(call(U.Mette, 'decide_fine', { p_id: fineA, p_approve: true, p_amount: 10 }), /sætte beløbet ned/);
+  await rejects(call(U.Kurt, 'decide_fine', { p_id: fineA, p_approve: false }), /hvorfor bøden afvises/);
   await rejects(call(U.Kurt, 'decide_fine', { p_id: fineA, p_approve: true, p_amount: 0 }), /mellem 1/);
   await call(U.Kurt, 'decide_fine', { p_id: fineA, p_approve: true, p_amount: 60, p_note: 'Tredje gang' });
   await rejects(call(U.Tim, 'decide_fine', { p_id: fineA, p_approve: false }), /allerede behandlet/);
   await call(U.Mette, 'decide_fine', { p_id: fineByMette, p_approve: true }); // rådet må godkende egne forslag
   await call(U.Mette, 'decide_fine', { p_id: fineSelf, p_approve: false, p_note: 'Du havde fri' });
-  const rows = await q('select id, status, amount, decided_by from bk.fines order by id');
+  const rows = await q("select id, status, amount, decided_by from bk.fines where status <> 'withdrawn' order by id");
   assert.deepEqual(rows.map(r => [r.status, r.amount]), [['approved', 60], ['rejected', 50], ['approved', 10]]);
 });
 
@@ -155,7 +160,7 @@ test('man kan trække sit eget forslag tilbage, så længe det venter', async ()
 test('synlighed: alle ser alle bøder og alles saldo', async () => {
   const sKasper = await call(U.Kasper, 'app_state');
   const statuses = sKasper.fines.map(f => f.status).sort();
-  assert.deepEqual(statuses, ['approved', 'approved', 'rejected', 'withdrawn'], 'alle ser alle bøder');
+  assert.deepEqual(statuses, ['approved', 'approved', 'rejected', 'withdrawn', 'withdrawn'], 'alle ser alle bøder');
   assert.equal(sKasper.me.can_cash, true);
   const sAnders = await call(U.Anders, 'app_state');
   assert.ok(sAnders.fines.some(f => f.status === 'rejected' && f.recipient_id === U.Anders), 'egne afviste ses');
@@ -266,7 +271,7 @@ test('admin: indstillinger og bødeliste', async () => {
   assert.equal(n, 5);
   const after = (await call(U.Tim, 'app_state')).fine_types;
   assert.deepEqual(after.filter(t => t.active).map(t => t.title), ['Glemt at sige godmorgen']);
-  assert.equal(after.filter(t => !t.active).length, 4, 'brugte eksempler arkiveres, ubrugte slettes');
+  assert.equal(after.filter(t => !t.active).length, 5, 'brugte eksempler arkiveres, ubrugte slettes');
   const forUser = (await call(U.Anders, 'app_state')).fine_types;
   assert.equal(forUser.length, 1, 'arkiverede ses ikke af almindelige brugere');
   await call(U.Tim, 'admin_delete_fine_type', { p_id: id });
@@ -278,7 +283,8 @@ test('antal, godkend med det samme og betalt-status pr. bøde', async () => {
   const t = { id: tid };
   await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 0, p_amount: 20, p_reason: 'Antal nul' }), /Antal/);
   await rejects(call(U.Anders, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 2, p_amount: 40, p_reason: 'Prøver at godkende', p_approve_now: true }), /Kun bøderådet/);
-  await rejects(call(U.Mette, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'Til mig selv', p_approve_now: true }), /til dig selv/);
+  const own = await call(U.Mette, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 20, p_reason: 'Til mig selv', p_approve_now: true });
+  assert.equal((await q('select status from bk.fines where id = $1', [own]))[0].status, 'approved', 'rådet må give og godkende en bøde til sig selv');
   // Kasper får tre bøder: 30, 40 (godkendt med det samme), og en der venter
   const a = await call(U.Mette, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 15, p_amount: 30, p_reason: '15 min for sent', p_approve_now: true });
   const b = await call(U.Mette, 'propose_fine', { p_recipient: U.Kasper, p_type: t.id, p_quantity: 2, p_amount: 40, p_reason: 'To gange', p_approve_now: true });
@@ -315,4 +321,37 @@ test('områder: vælges ved tilmelding og kan ændres af admin', async () => {
   await call(U.Tim, 'admin_save_area', { p_id: bag, p_name: 'Bagland', p_active: false, p_sort: 30 });
   assert.equal((await call(U.Anders, 'app_state')).areas.length, 1, 'arkiverede områder ses kun af admin');
   await call(U.Tim, 'admin_delete_area', { p_id: cow });
+});
+
+test('bøde for sen betaling gives automatisk én gang om måneden', async () => {
+  const tid = await call(U.Tim, 'admin_save_fine_type', { p_id: null, p_title: 'For sen betaling (d. 1)', p_description: '', p_amount: 50, p_active: true, p_sort: 1 });
+  await rejects(call(U.Anders, 'admin_save_late_fee', { p_enabled: true, p_type: tid }), /Kun administratorer/);
+  await rejects(call(U.Tim, 'admin_save_late_fee', { p_enabled: true, p_type: null }), /Vælg hvilken bøde/);
+  await call(U.Tim, 'admin_save_late_fee', { p_enabled: false, p_type: tid });
+  await rejects(call(U.Tim, 'admin_run_late_fees'), /slået fra/);
+  assert.equal((await q('select bk.run_late_fees() as n'))[0].n, 0, 'intet sker, når den er slået fra');
+  await call(U.Tim, 'admin_save_late_fee', { p_enabled: true, p_type: tid });
+  const other = await call(U.Tim, 'admin_save_fine_type', { p_id: null, p_title: 'Glemt radio', p_description: '', p_amount: 50, p_active: true, p_sort: 2 });
+  await call(U.Tim, 'propose_fine', { p_recipient: U.Kurt, p_type: other, p_quantity: 1, p_amount: 50, p_reason: '', p_approve_now: true });
+  // Anders har meldt en betaling for hele sin gæld: den tæller som betalt.
+  const a = (await call(U.Anders, 'app_state')).people.find(p => p.id === U.Anders);
+  if (a.balance - a.reported > 0) await call(U.Anders, 'report_payment', { p_amount: a.balance - a.reported });
+  const before = await call(U.Tim, 'app_state');
+  const owes = before.people.filter(p => p.active && p.balance - p.reported > 0).map(p => p.id).sort();
+  assert.ok(owes.length > 0, 'nogen skylder penge');
+  assert.ok(!owes.includes(U.Anders), 'meldt betaling tæller som betalt');
+  const n = await call(U.Tim, 'admin_run_late_fees');
+  assert.equal(n, owes.length);
+  const late = await q('select recipient_id, amount, proposer_id, status, reason from bk.fines where fine_type_id = $1', [tid]);
+  assert.deepEqual(late.map(r => r.recipient_id).sort(), owes);
+  assert.ok(late.every(r => r.amount === 50 && r.proposer_id === null && r.status === 'approved' && /^Skyldte .+ kr\. den 1\. [a-z]+\.$/.test(r.reason)), JSON.stringify(late));
+  await rejects(call(U.Tim, 'admin_run_late_fees'), /allerede givet/);
+  assert.equal((await q('select bk.run_late_fees() as n'))[0].n, 0, 'kører kun én gang pr. måned');
+  const st = await call(U.Tim, 'app_state');
+  assert.equal(st.late_fee_runs.length, 1);
+  assert.equal(st.late_fee_runs[0].fined, owes.length);
+  assert.equal(String(st.settings.late_fee_type_id), String(tid));
+  assert.equal((await call(U.Anders, 'app_state')).late_fee_runs, null, 'kun admin ser kørslerne');
+  assert.ok(st.fines.some(f => f.fine_type_id == tid && f.proposer_id === null), 'automatiske bøder ses i appen');
+  await rejects(call(U.Tim, 'admin_delete_fine_type', { p_id: tid }), /givet til nogen|sen betaling/);
 });

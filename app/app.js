@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -34,6 +34,7 @@ function fmtDate(s) {
   return (d.getFullYear() === today.getFullYear() ? dfDay : dfDayYear).format(d);
 }
 const fmtWhen = (ts) => ts ? `${fmtDate(localISO(new Date(ts)))} kl. ${dfTime.format(new Date(ts))}` : '';
+const sameMinute = (a, b) => a && b && Math.abs(new Date(a) - new Date(b)) < 60000;
 const initials = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const nm = (id) => (P.get(id) || {}).name || 'Ukendt';
 const areaName = (id) => (A.get(String(id)) || {}).name || '';
@@ -116,7 +117,7 @@ const busyUI = () => !sheetEl.hidden || (document.activeElement && appEl.contain
 /* ---------- Udledte tal ---------- */
 const me = () => S.me;
 const mePerson = () => P.get(S.me.id) || {};
-const canDecide = (f) => me().can_council && f.status === 'pending' && f.recipient_id !== me().id;
+const canDecide = (f) => me().can_council && f.status === 'pending';
 const canAnnul = (f) => me().can_council && f.status === 'approved' && f.recipient_id !== me().id;
 const toDecide = () => S.fines.filter(canDecide);
 const toConfirm = () => me().can_cash ? S.payments.filter(x => x.status === 'reported' && x.user_id !== me().id) : [];
@@ -342,30 +343,32 @@ function payRow(x, own) {
 
 /* ---------- Bødekort ---------- */
 function fineCard(f, opts = {}) {
-  const st = fineState(f), calc = calcLine(f), self = f.recipient_id === f.proposer_id;
+  const st = fineState(f), calc = calcLine(f), self = f.recipient_id === f.proposer_id, auto = !f.proposer_id;
   const actions = [];
   if (opts.actions === false) { /* ingen knapper */ } else {
   if (f.status === 'pending' && f.proposer_id === me().id) actions.push(`<button class="btn ghost sm" data-act="withdraw-fine" data-id="${esc(f.id)}">Træk tilbage</button>`);
   if (canDecide(f)) {
-    actions.unshift(`<button class="btn danger sm" data-act="decide" data-id="${esc(f.id)}" data-ok="0">Afvis</button>`);
+    if (f.recipient_id !== me().id) actions.unshift(`<button class="btn danger sm" data-act="decide" data-id="${esc(f.id)}" data-ok="0">Afvis</button>`);
     actions.unshift(`<button class="btn ok sm" data-act="decide" data-id="${esc(f.id)}" data-ok="1">Godkend</button>`);
-  } else if (f.status === 'pending' && me().can_council && f.recipient_id === me().id) {
-    actions.push('<span class="muted small">Et andet medlem af bøderådet skal godkende denne.</span>');
   }
   if (canAnnul(f)) actions.push(`<button class="linkbtn" data-act="annul" data-id="${esc(f.id)}">Annullér bøden</button>`);
   }
   let decided = '';
-  if (f.status === 'approved' && f.decided_by) decided = `Godkendt af ${esc(nm(f.decided_by))}${f.decided_by === f.proposer_id ? ' (med det samme)' : ''}`;
-  if (f.status === 'rejected') decided = `Afvist af ${esc(nm(f.decided_by))}`;
-  if (f.status === 'annulled') decided = `Annulleret af ${esc(nm(f.decided_by))}`;
-  if (f.status === 'withdrawn') decided = `Trukket tilbage af ${esc(nm(f.proposer_id))}`;
+  if (f.status === 'approved' && f.decided_by) decided = `Godkendt af ${esc(nm(f.decided_by))}${f.decided_by === f.proposer_id && sameMinute(f.decided_at, f.created_at) ? ' med det samme' : ` ${esc(fmtWhen(f.decided_at))}`}`;
+  if (f.status === 'approved' && auto) decided = 'Givet automatisk af Bødekassen';
+  if (f.status === 'rejected') decided = `Afvist af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
+  if (f.status === 'annulled') decided = `Annulleret af ${esc(nm(f.decided_by))} ${esc(fmtWhen(f.decided_at))}`;
+  if (f.status === 'withdrawn') decided = `Trukket tilbage af ${esc(nm(f.proposer_id))} ${esc(fmtWhen(f.decided_at))}`;
   const pct = f.status === 'approved' ? Math.min(100, Math.round(100 * (f.paid_amount || 0) / f.amount)) : 0;
-  const search = lc([nm(f.recipient_id), nm(f.proposer_id), f.title, f.reason].join(' '));
+  const from = auto ? 'Automatisk' : self ? '' : `Fra ${esc(nm(f.proposer_id))}`;
+  const given = `${from ? from + ' · ' : ''}${from ? 'givet' : 'Givet'} ${esc(fmtWhen(f.created_at))}`;
+  const happened = f.happened_on && f.created_at && f.happened_on !== localISO(new Date(f.created_at)) ? ` · skete ${esc(fmtDate(f.happened_on))}` : '';
+  const search = lc([nm(f.recipient_id), auto ? 'automatisk' : nm(f.proposer_id), f.title, f.reason].join(' '));
   return `<article class="slip st-${st.key}" data-s="${esc(search)}">
     <div class="slip-top"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">${self ? 'gav sig selv' : 'fik'}</span></div><div class="slip-amt">${kr(f.amount)}</div></div>
     <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}
-    <p class="slip-reason">${esc(f.reason)}</p>
-    <div class="slip-meta"><span>${self ? '' : `Fra ${esc(nm(f.proposer_id))} · `}${esc(fmtDate(f.happened_on))}</span><span class="stamp ${st.key}">${st.stamp}</span></div>
+    ${f.reason ? `<p class="slip-reason">${esc(f.reason)}</p>` : ''}
+    <div class="slip-meta"><span>${given}${happened}</span><span class="stamp ${st.key}">${st.stamp}</span></div>
     ${st.text || decided ? `<p class="slip-note">${[decided, esc(st.text)].filter(Boolean).join(' · ')}${f.decision_note ? `<br>Note: ${esc(f.decision_note)}` : ''}</p>` : ''}
     ${st.key === 'partial' ? `<div class="progress" aria-hidden="true"><i style="width:${pct}%"></i></div>` : ''}
     ${actions.length ? `<div class="btn-row">${actions.join('')}</div>` : ''}</article>`;
@@ -395,7 +398,7 @@ function viewGive() {
   const types = S.fine_types.filter(t => t.active);
   const person = g.to && P.get(g.to), type = g.type && types.find(t => t.id === g.type);
   const total = draftAmount();
-  const showApprove = me().can_council && person && person.id !== me().id;
+  const showApprove = me().can_council && person;
   const step1 = person
     ? `<div class="picked"><span class="av">${esc(initials(person.name))}</span><span class="grow">${esc(person.name)}${person.id === me().id ? ' (dig selv)' : ''}</span><button type="button" class="linkbtn" data-act="give-clear" data-k="to">Skift</button></div>`
     : `<input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#give-people" aria-label="Søg efter kollega">
@@ -418,12 +421,12 @@ function viewGive() {
           <span class="muted">× ${kr(type.amount)}</span></div>
         <p class="small muted" style="margin-top:8px">Fx dobbelt bøde (2), antal minutter eller antal ting. <button type="button" class="linkbtn" data-act="give-custom" data-on="1">Skriv et andet beløb</button></p>`}
     </div>
-    <div class="step"><div class="step-h"><b>4</b><h2>Hvad skete der?</h2></div>
-      <label class="field"><textarea class="inp" name="reason" maxlength="500" placeholder="Skriv kort, hvad der skete" data-draft="reason" aria-label="Begrundelse">${esc(g.reason)}</textarea></label>
+    <div class="step"><div class="step-h"><b>4</b><h2>Hvad skete der? <span class="muted small">(valgfrit)</span></h2></div>
+      <label class="field"><textarea class="inp" name="reason" maxlength="500" placeholder="Skriv evt. kort, hvad der skete" data-draft="reason" aria-label="Begrundelse (valgfri)">${esc(g.reason)}</textarea></label>
       <label class="field"><span>Hvornår?</span><input class="inp" type="date" name="date" value="${esc(g.date)}" max="${esc(S.today)}" data-draft="date"></label>
     </div>
     <div class="total"><span>I alt</span><b id="give-total">${kr(total)}</b></div>
-    ${showApprove ? `<label class="check"><input type="checkbox" name="approve" ${g.approve ? 'checked' : ''} data-draft="approve"><span><b>Godkend med det samme</b><br><span class="small muted">Du sidder i bøderådet. Slå fra, hvis en anden skal se på den først.</span></span></label>` : ''}
+    ${showApprove ? `<label class="check"><input type="checkbox" name="approve" ${g.approve ? 'checked' : ''} data-draft="approve"><span><b>Godkend med det samme</b><br><span class="small muted">${person && person.id === me().id ? 'Du sidder i bøderådet og må godkende din egen bøde.' : 'Du sidder i bøderådet. Slå fra, hvis en anden skal se på den først.'}</span></span></label>` : ''}
     <p class="err" id="give-err" hidden></p>
     <button class="btn primary block" type="submit">${showApprove && g.approve ? 'Giv bøden' : 'Send forslag til bøderådet'}</button>` : ''}
     </form>`;
@@ -438,8 +441,7 @@ async function submitGive() {
   if (!type) return show('Vælg en bøde fra listen.');
   if (!g.custom && (!qty || qty < 1 || qty > 999)) return show('Antal skal være mellem 1 og 999.');
   if (!amount || amount < 1 || amount > 10000) return show('Beløbet skal være mellem 1 og 10.000 kr.');
-  if (String(g.reason).trim().length < 3) return show('Skriv kort, hvad der skete (mindst 3 tegn).');
-  const approve = !!(me().can_council && person.id !== me().id && g.approve);
+  const approve = !!(me().can_council && g.approve);
   await api('propose_fine', { p_recipient: person.id, p_type: type.id, p_quantity: qty, p_amount: amount, p_reason: String(g.reason).trim(), p_date: g.date || S.today, p_approve_now: approve });
   ui.giveDone = { name: person.name, title: type.title, amount, approved: approve };
   ui.give = newDraft();
@@ -498,13 +500,13 @@ function adminSubs() {
   const subs = [];
   if (me().can_council) subs.push(['raad', 'Bøderåd', toDecide().length]);
   if (me().can_cash) subs.push(['kasse', 'Kasse', toConfirm().length]);
-  if (me().is_admin) subs.push(['brugere', 'Brugere'], ['liste', 'Bødeliste'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
+  if (me().is_admin) subs.push(['brugere', 'Brugere'], ['liste', 'Bødeliste'], ['fjernet', 'Fjernede bøder'], ['regneark', 'Regneark'], ['indstillinger', 'Indstillinger'], ['log', 'Log']);
   return subs;
 }
 function viewAdmin() {
   const subs = adminSubs();
   if (!subs.some(([k]) => k === ui.sub)) ui.sub = subs[0][0];
-  const body = { raad: viewCouncil, kasse: viewCash, brugere: viewUsers, liste: viewTypes, indstillinger: viewSettings, log: viewLog }[ui.sub]();
+  const body = { raad: viewCouncil, kasse: viewCash, brugere: viewUsers, liste: viewTypes, fjernet: viewRemoved, regneark: viewExport, indstillinger: viewSettings, log: viewLog }[ui.sub]();
   if (subs.length === 1) return body;
   return `<nav class="subnav" aria-label="Styring">${subs.map(([k, l, n]) => `<a class="chip${ui.sub === k ? ' on' : ''}" href="#styring-${k}">${l}${n ? ` <span class="n">${n}</span>` : ''}</a>`).join('')}</nav>${body}`;
 }
@@ -512,7 +514,7 @@ function viewCouncil() {
   const pending = S.fines.filter(f => f.status === 'pending').slice().reverse();
   const recent = S.fines.filter(f => f.status !== 'pending' && f.decided_at && f.status !== 'withdrawn')
     .sort((a, b) => String(b.decided_at).localeCompare(String(a.decided_at))).slice(0, 10);
-  return `<h1 class="page-title">Bøderådet</h1><p class="lead">Én godkendelse er nok. Du kan godkende bøder, du selv har givet, men ikke bøder til dig selv. Du kan rette beløbet, når du godkender.</p>
+  return `<h1 class="page-title">Bøderådet</h1><p class="lead">Én godkendelse er nok, og du kan rette beløbet, når du godkender. Du må også godkende bøder til dig selv, men ikke afvise dem eller sætte beløbet ned. Når du afviser, skriver du kort hvorfor.</p>
     <section class="sec"><div class="sec-h"><h2>Venter (${pending.length})</h2></div>${pending.length ? `<div class="list">${pending.map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Ingen forslag venter. Godt arbejde.</p>'}</section>
     ${recent.length ? `<section class="sec"><div class="sec-h"><h2>Senest behandlet</h2></div><div class="list">${recent.map(f => fineCard(f)).join('')}</div></section>` : ''}`;
 }
@@ -577,10 +579,83 @@ function viewSettings() {
       <p class="err" id="settings-err" hidden></p>
       <button class="btn primary block" type="submit">Gem indstillinger</button>
     </form>
+    ${lateFeeSection()}
     <section class="sec"><div class="sec-h"><h2>Områder</h2><button class="linkbtn" data-act="edit-area">Tilføj område</button></div>
       ${areas.length ? `<div class="rows">${areas.map(a => `<button class="row" data-act="edit-area" data-id="${esc(a.id)}"><span class="grow"><span class="t">${esc(a.name)}${a.active ? '' : ' <span class="tag">Arkiveret</span>'}</span>
         <span class="s">${plural(S.people.filter(p => String(p.area_id) === String(a.id)).length, 'person', 'personer')}</span></span></button>`).join('')}</div>` : '<p class="empty">Ingen områder.</p>'}</section>
     <p class="foot-note">Bødekassen ${VERSION} · Data ligger i Supabase i EU</p>`;
+}
+const REMOVED = { annulled: 'Annulleret', rejected: 'Afvist', withdrawn: 'Trukket tilbage' };
+function viewRemoved() {
+  const list = S.fines.filter(f => REMOVED[f.status])
+    .sort((a, b) => String(b.decided_at || b.created_at).localeCompare(String(a.decided_at || a.created_at)));
+  const n = (k) => list.filter(f => f.status === k).length;
+  return `<h1 class="page-title">Fjernede bøder</h1><p class="lead">Alle bøder, der er annulleret, afvist eller trukket tilbage: hvem gjorde det, hvornår og hvorfor. Den nyeste står øverst.</p>
+    <div class="stats"><div class="stat"><span>Annulleret</span><b>${n('annulled')}</b></div><div class="stat"><span>Afvist</span><b>${n('rejected')}</b></div><div class="stat"><span>Trukket tilbage</span><b>${n('withdrawn')}</b></div></div>
+    ${list.length ? `<input class="inp search" type="search" placeholder="Søg navn, bøde eller begrundelse" data-filter="#removed-list" aria-label="Søg i fjernede bøder">
+    <div class="rows" id="removed-list">${list.map(f => `<div class="row" style="cursor:default" data-s="${esc(lc([nm(f.recipient_id), nm(f.decided_by), f.title, f.decision_note].join(' ')))}"><span class="grow">
+      <span class="t">${esc(REMOVED[f.status])} af ${esc(nm(f.decided_by))} · ${esc(fmtWhen(f.decided_at))}</span>
+      <span class="s">${esc(nm(f.recipient_id))}: ${esc(f.title)} · ${kr(f.amount)} · givet ${esc(fmtWhen(f.created_at))}${f.proposer_id && f.proposer_id !== f.recipient_id ? ` af ${esc(nm(f.proposer_id))}` : ''}</span>
+      <span class="s">${f.decision_note ? `Hvorfor: ${esc(f.decision_note)}` : f.status === 'withdrawn' ? 'Trukket tilbage af den, der gav den' : 'Ingen begrundelse skrevet'}</span></span></div>`).join('')}</div>`
+    : '<p class="empty">Ingen bøder er fjernet endnu.</p>'}`;
+}
+function viewExport() {
+  return `<h1 class="page-title">Regneark</h1><p class="lead">Hent alt som regneark, fx som ekstra sikkerhedskopi. Filerne kan åbnes i Excel, Numbers og Google Sheets.</p>
+    <div class="rows">
+      <button class="row" data-act="export" data-k="boeder"><span class="grow"><span class="t">Alle bøder</span><span class="s">${plural(S.fines.length, 'bøde', 'bøder')} med status, beløb, betalt og hvem der gjorde hvad</span></span><span class="r">Hent</span></button>
+      <button class="row" data-act="export" data-k="betalinger"><span class="grow"><span class="t">Alle betalinger</span><span class="s">${plural(S.payments.length, 'betaling', 'betalinger')} med status og hvem der bekræftede</span></span><span class="r">Hent</span></button>
+      <button class="row" data-act="export" data-k="saldo"><span class="grow"><span class="t">Saldo for alle</span><span class="s">Bøder, betalt og skylder pr. person</span></span><span class="r">Hent</span></button>
+    </div>`;
+}
+const STATUS_DA = { pending: 'Afventer', approved: 'Godkendt', rejected: 'Afvist', withdrawn: 'Trukket tilbage', annulled: 'Annulleret' };
+const PAY_DA = { reported: 'Meldt', confirmed: 'Bekræftet', rejected: 'Ikke modtaget', withdrawn: 'Trukket tilbage', cancelled: 'Fortrudt' };
+function stamp(ts) { if (!ts) return ''; const d = new Date(ts); return `${localISO(d)} ${z2(d.getHours())}:${z2(d.getMinutes())}`; }
+function exportCsv(kind) {
+  const who = (id) => id ? nm(id) : '';
+  let head, rows;
+  if (kind === 'boeder') {
+    head = ['Nr', 'Givet', 'Skete', 'Modtager', 'Område', 'Bøde', 'Antal', 'Pris pr. stk.', 'Beløb', 'Betalt af beløbet', 'Status', 'Givet af', 'Begrundelse', 'Behandlet af', 'Behandlet', 'Note'];
+    rows = S.fines.slice().reverse().map(f => [f.id, stamp(f.created_at), f.happened_on, who(f.recipient_id), areaName((P.get(f.recipient_id) || {}).area_id), f.title, f.quantity, f.base_amount, f.amount,
+      f.status === 'approved' ? (f.paid_amount || 0) : '', fineState(f).key === 'paid' ? 'Betalt' : STATUS_DA[f.status] || f.status,
+      f.proposer_id ? who(f.proposer_id) : 'Automatisk', f.reason, who(f.decided_by), stamp(f.decided_at), f.decision_note]);
+  } else if (kind === 'betalinger') {
+    head = ['Nr', 'Oprettet', 'Person', 'Beløb', 'Måde', 'Status', 'Besked', 'Oprettet af', 'Behandlet af', 'Behandlet', 'Note'];
+    rows = S.payments.slice().reverse().map(x => [x.id, stamp(x.created_at), who(x.user_id), x.amount, METHOD[x.method] || x.method, PAY_DA[x.status] || x.status, x.note, who(x.created_by), who(x.handled_by), stamp(x.handled_at), x.handled_note]);
+  } else {
+    head = ['Navn', 'Område', 'Bøder i alt', 'Betalt i alt', 'Venter på kassereren', 'Skylder', 'Aktiv'];
+    rows = S.people.map(p => [p.name, areaName(p.area_id), p.fined, p.paid, p.reported, p.balance, p.active ? 'Ja' : 'Nej']);
+  }
+  const cell = (v) => {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'number') return String(v);
+    let t = String(v);
+    if (/^[=+\-@\t\r]/.test(t)) t = ' ' + t; // så regnearket ikke tror, det er en formel
+    return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const text = '\ufeff' + [head, ...rows].map(r => r.map(cell).join(';')).join('\r\n');
+  const name = { boeder: 'boeder', betalinger: 'betalinger', saldo: 'saldo' }[kind] + '-' + localISO() + '.csv';
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 2000);
+  toast(`${name} er hentet`);
+}
+function lateFeeSection() {
+  const s = S.settings, runs = S.late_fee_runs || [];
+  const types = S.fine_types.filter(t => t.active || String(t.id) === String(s.late_fee_type_id));
+  const month = S.today.slice(0, 7) + '-01', doneNow = runs.some(r => r.month === month);
+  const monthName = (m) => new Intl.DateTimeFormat('da-DK', { month: 'long', year: 'numeric' }).format(dateOnly(m));
+  return `<section class="sec"><div class="sec-h"><h2>Sen betaling</h2></div>
+    <form data-form="late-fee" novalidate>
+      <label class="check"><input type="checkbox" name="enabled" ${s.late_fee_enabled ? 'checked' : ''}><span><b>Giv automatisk bøde den 1. i måneden</b><br><span class="small muted">Alle, der skylder penge den 1. ved 1-tiden om natten, får bøden. Betalinger, der venter på kassereren, tæller som betalt.</span></span></label>
+      <label class="field"><span>Hvilken bøde?</span><select class="inp" name="type"><option value="">Vælg bøde</option>${types.map(t => `<option value="${esc(t.id)}" ${String(t.id) === String(s.late_fee_type_id) ? 'selected' : ''}>${esc(t.title)} (${kr(t.amount)})</option>`).join('')}</select></label>
+      <p class="err" hidden></p>
+      <button class="btn primary block" type="submit">Gem</button>
+    </form>
+    ${runs.length ? `<div class="rows" style="margin-top:12px">${runs.slice(0, 6).map(r => `<div class="row" style="cursor:default"><span class="grow"><span class="t">${esc(monthName(r.month))}</span><span class="s">${r.fined ? `${plural(r.fined, 'bøde', 'bøder')} · ${kr(r.total)}` : 'Ingen skyldte penge'} · ${r.by_id ? `startet af ${esc(nm(r.by_id))}` : 'automatisk'} ${esc(fmtWhen(r.at))}</span></span></div>`).join('')}</div>` : ''}
+    ${s.late_fee_enabled && !doneNow ? `<p class="small muted" style="margin-top:12px">Ikke givet endnu for ${esc(monthName(month))}. Hvis den automatiske kørsel er gået tabt, kan du give den nu.</p>
+      <button class="btn ghost sm" data-act="run-late-fee">Giv bøden for sen betaling nu</button>` : ''}
+  </section>`;
 }
 function viewLog() {
   const ev = S.events || [];
@@ -626,11 +701,11 @@ function sheetPay() {
       <p class="err" hidden></p><button class="btn primary block" type="submit">Jeg har betalt</button></form>`);
 }
 function sheetDecide(f, ok) {
-  const std = f.base_amount * f.quantity;
+  const std = f.base_amount * f.quantity, own = f.recipient_id === me().id;
   openSheet('decide', ok ? 'Godkend bøden' : 'Afvis bøden', `${fineCard(f, { actions: false })}
     <form data-form="decide" data-id="${esc(f.id)}" data-ok="${ok ? 1 : 0}" novalidate style="margin-top:16px">
-      ${ok ? `<label class="field"><span>Beløb i kr.</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${esc(f.amount)}"><small>Foreslået: ${kr(f.amount)}${f.amount !== std ? ` (standard ${kr(std)})` : ''}. Ret fx til det dobbelte, hvis det er gentaget.</small></label>` : ''}
-      <label class="field"><span>Note (valgfri)</span><textarea class="inp" name="note" maxlength="300" placeholder="${ok ? 'Fx: Tredje gang i denne måned' : 'Fx: Mødet var aflyst'}"></textarea></label>
+      ${ok ? `<label class="field"><span>Beløb i kr.</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${esc(f.amount)}"><small>Foreslået: ${kr(f.amount)}${f.amount !== std ? ` (standard ${kr(std)})` : ''}. ${own ? 'Bøden er til dig selv, så du kan ikke sætte beløbet ned.' : 'Ret fx til det dobbelte, hvis det er gentaget.'}</small></label>` : ''}
+      <label class="field"><span>${ok ? 'Note (valgfri)' : 'Hvorfor afviser du?'}</span><textarea class="inp" name="note" maxlength="300" placeholder="${ok ? 'Fx: Tredje gang i denne måned' : 'Fx: Mødet var aflyst'}"></textarea>${ok ? '' : '<small>Kan ses af alle på bøden og i administratorens oversigt over fjernede bøder.</small>'}</label>
       <p class="err" hidden></p>
       <button class="btn ${ok ? 'ok' : 'danger'} block" type="submit">${ok ? 'Godkend' : 'Afvis'}</button></form>`);
 }
@@ -827,6 +902,9 @@ document.addEventListener('click', (ev) => {
       await after('Området er gemt');
     });
     case 'area-delete': return busy(el, async () => { await api('admin_delete_area', { p_id: Number(id) }); await after('Området er slettet'); });
+    case 'export': return exportCsv(el.dataset.k);
+    case 'run-late-fee': if (!el.dataset.confirmed) return sheetConfirm('Giv bøden for sen betaling nu?', 'Alle, der skylder penge lige nu, får bøden. Det sker kun én gang pr. måned.', 'run-late-fee', '', '', 'Giv bøden');
+      return busy(el, async () => { const n = await api('admin_run_late_fees'); await after(n ? `${plural(n, 'bøde', 'bøder')} givet` : 'Ingen skyldte penge'); });
     case 'new-invite': { const i = $('input[name=code]'); if (i) { i.value = newInviteCode(); i.focus(); } toast('Ny kode lavet. Husk at gemme.'); return; }
   }
 });
@@ -872,6 +950,7 @@ document.addEventListener('submit', (ev) => {
       return busy(btn, async () => { await api('report_payment', { p_amount: a, p_note: '' }); await after('Tak! Kassereren bekræfter, når pengene er kommet'); }); }
     case 'decide': { const ok = form.dataset.ok === '1', a = ok ? intOf(d.amount) : null;
       if (ok && !(a > 0)) return fail('Skriv et beløb.');
+      if (!ok && String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor bøden afvises.');
       return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' }); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
     case 'annul': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
       return busy(btn, async () => { await api('annul_fine', { p_id: Number(id), p_note: d.note }); await after('Bøden er annulleret'); });
@@ -884,6 +963,9 @@ document.addEventListener('submit', (ev) => {
       return busy(btn, async () => { await api('register_payment', { p_user: d.user, p_amount: a, p_method: d.method || 'kontant', p_note: d.note || '' }); await after('Betalingen er registreret'); }); }
     case 'cancel-pay': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
       return busy(btn, async () => { await api('cancel_payment', { p_id: Number(id), p_note: d.note }); await after('Betalingen er fortrudt'); });
+    case 'late-fee': { const on = !!d.enabled, type = d.type ? Number(d.type) : null;
+      if (on && !type) return fail('Vælg hvilken bøde der skal gives.');
+      return busy(btn, async () => { await api('admin_save_late_fee', { p_enabled: on, p_type: type }); await after('Gemt'); }); }
     case 'roles': return busy(btn, async () => {
       const p = P.get(id);
       const roles = { admin: !!d.admin, council: !!d.council, cashier: !!d.cashier };
