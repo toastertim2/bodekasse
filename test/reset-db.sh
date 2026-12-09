@@ -29,3 +29,6 @@ run supabase/migrations/013_profilbillede.sql
 run supabase/migrations/013b_rettigheder.sql
 run supabase/migrations/014_flere_modtagere.sql
 run supabase/migrations/014b_rettigheder.sql
+run supabase/migrations/015_backup_ret_live.sql
+run supabase/migrations/015b_rettigheder.sql
+run supabase/migrations/016_ret_godkendt.sql

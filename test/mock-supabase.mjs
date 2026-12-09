@@ -131,7 +131,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 async function handleStatic(req, res, url) {
   let p = decodeURIComponent(url.pathname);
   if (p === '/' || p === '') p = '/index.html';
-  if (p === '/config.js') return send(res, 200, `window.BK_CONFIG = { url: ${JSON.stringify(`http://localhost:${PORT}`)}, key: 'sb_publishable_test' };`, TYPES['.js']);
+  if (p === '/config.js') return send(res, 200, `window.BK_CONFIG = { url: ${JSON.stringify(`http://localhost:${PORT}`)}, key: 'sb_publishable_test', live: false };`, TYPES['.js']);
   const file = path.normalize(path.join(ROOT, p));
   if (!file.startsWith(ROOT)) return send(res, 403, 'nej', 'text/plain');
   try { return send(res, 200, await readFile(file), TYPES[path.extname(file)] || 'application/octet-stream'); }

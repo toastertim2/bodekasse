@@ -649,3 +649,85 @@ test('samme bøde til flere personer på én gang', async () => {
   const ids2 = await call(U.Tim, 'propose_fines', args([U.Mette, U.Kasper], { p_approve_now: true }));
   assert.deepEqual((await q(`select distinct status from bk.fines where id = any($1::bigint[])`, [ids2])).map(r => r.status), ['approved']);
 });
+
+test('ret en bøde, der venter, og ny reaktion 🤥', async () => {
+  const t = (await q(`select id, amount from bk.fine_types where active order by id limit 1`))[0];
+  const id = await call(U.Anders, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: t.amount, p_reason: 'Første udgave' });
+  const edit = (who, extra = {}) => call(who, 'edit_fine', { p_id: id, p_quantity: 2, p_amount: t.amount * 2, p_reason: 'Rettet tekst', p_date: null, ...extra });
+  await rejects(call(null, 'edit_fine', { p_id: id, p_quantity: 1, p_amount: 1, p_reason: '', p_date: null }), /permission denied|logget ind/);
+  await rejects(edit(U.Kasper), /Kun den, der gav bøden, og bøderådet/);
+  await rejects(edit(U.Anders, { p_amount: 0 }), /mellem 1 og 10.000/);
+  await rejects(edit(U.Anders, { p_date: '2999-01-01' }), /fremtiden/);
+  await edit(U.Anders);
+  const f = (await q(`select quantity, amount, reason, status from bk.fines where id = $1`, [id]))[0];
+  assert.deepEqual(f, { quantity: 2, amount: t.amount * 2, reason: 'Rettet tekst', status: 'pending' });
+  assert.match((await q(`select text from bk.events order by id desc limit 1`))[0].text, /Anders rettede bøde #\d+ til Mette .*beløb/);
+  await call(U.Tim, 'decide_fine', { p_id: id, p_approve: true, p_amount: null, p_note: null });
+  // Godkendt: kun bøderådet, ikke til sig selv, ikke under indsigelse
+  await rejects(edit(U.Kasper), /Kun bøderådet/);
+  const council = (await q(`select name from bk.profiles where is_council or is_admin`)).map(r => r.name.split(' ')[0]);
+  const giver = council.includes('Anders') ? null : U.Anders;
+  if (giver) await rejects(edit(giver), /Kun bøderådet/);
+  if (council.includes('Mette')) await rejects(edit(U.Mette), /til dig selv/);
+  await q('truncate bk.push_queue');
+  await edit(U.Tim, { p_quantity: 3, p_amount: t.amount * 3 });
+  assert.equal((await q(`select amount from bk.fines where id = $1`, [id]))[0].amount, t.amount * 3);
+  assert.match((await q(`select text from bk.events order by id desc limit 1`))[0].text, /Tim rettede den godkendte bøde/);
+  const note = await q(`select title, body from bk.push_queue where user_id = $1`, [U.Mette]);
+  assert.deepEqual(note.map(n => n.title), ['Din bøde er rettet']);
+  await call(U.Mette, 'object_fine', { p_id: id, p_reason: 'Det passer ikke' });
+  await rejects(edit(U.Tim), /indsigelse, der venter/);
+  await call(U.Mette, 'withdraw_objection', { p_id: id });
+  await call(U.Tim, 'annul_fine', { p_id: id, p_note: 'Fjernet i test' });
+  await rejects(edit(U.Tim), /kan ikke rettes/);
+
+  await call(U.Mette, 'react_fine', { p_fine: id, p_emoji: '🤥' });
+  assert.equal((await q(`select emoji from bk.fine_reactions where fine_id = $1 and user_id = $2`, [id, U.Mette]))[0].emoji, '🤥');
+  await rejects(call(U.Mette, 'react_fine', { p_fine: id, p_emoji: '🍕' }), /findes ikke/);
+});
+
+test('backup-påmindelse hver 14. dag og månedens opgørelse', async () => {
+  await rejects(call(U.Anders, 'mark_export'), /Kun admin/);
+  await q('truncate bk.push_queue');
+  const inbox = async () => (await q(`select p.name, q.title, q.body, q.url from bk.push_queue q join bk.profiles p on p.id = q.user_id order by q.id`));
+  const run = async (fn) => (await q(`select bk.${fn}() as n`))[0].n;
+  // Lige oprettet: ingen påmindelse før der er gået 14 dage
+  assert.equal(await run('run_export_reminder'), 0);
+  await q(`update bk.settings set export_reminded_at = now() - interval '15 days', last_export_at = null`);
+  assert.ok(await run('run_export_reminder') >= 1);
+  let box = await inbox();
+  assert.deepEqual(box.map(r => [r.name.split(' ')[0], r.title, r.url]), [['Tim', 'Tid til backup', '#styring-regneark']]);
+  assert.match(box[0].body, /ikke hentet regnearket endnu/);
+  assert.equal(await run('run_export_reminder'), 0, 'kun én gang pr. 14 dage');
+  await q(`update bk.settings set export_reminded_at = now() - interval '20 days'`);
+  await call(U.Tim, 'mark_export');
+  assert.equal(await run('run_export_reminder'), 0, 'hentet for nylig: ingen påmindelse');
+  const st = await call(U.Tim, 'app_state');
+  assert.ok(st.settings.last_export_at, 'admin ser hvornår der sidst blev hentet');
+  assert.equal((await call(U.Anders, 'app_state')).settings.last_export_at, null);
+  await q(`update bk.settings set last_export_at = now() - interval '16 days', export_reminded_at = now() - interval '16 days'`);
+  await q('truncate bk.push_queue');
+  await run('run_export_reminder');
+  assert.match((await inbox())[0].body, /Det er 16 dage siden/);
+
+  // Opgørelse: november er markeret som sendt ved opsætningen, så intet sker nu
+  await q('truncate bk.push_queue');
+  assert.equal(await run('run_monthly_summary'), 0);
+  // Lad som om sidste måned ikke er sendt, og læg en godkendt bøde i sidste måned
+  await q(`update bk.settings set summary_month = null`);
+  const t = (await q(`select id from bk.fine_types where active order by id limit 1`))[0];
+  const fid = await call(U.Tim, 'propose_fine', { p_recipient: U.Kurt, p_type: t.id, p_quantity: 1, p_amount: 999, p_reason: 'Sidste måned', p_approve_now: true });
+  await q(`update bk.fines set created_at = date_trunc('month', now()) - interval '3 days' where id = $1`, [fid]);
+  await q('truncate bk.push_queue');
+  assert.ok(await run('run_monthly_summary') >= 5);
+  box = await inbox();
+  assert.ok(box.length >= 3, 'alle med notifikationer får opgørelsen: ' + box.length);
+  assert.match(box[0].title, /^Sådan gik \w+/);
+  assert.match(box[0].body, /^Månedens bødekonge: Kurt[^:]* med [\d.]+ kr\. Der blev givet \d+ bøder for i alt [\d.]+ kr\., og kassen fik [\d.]+ kr\. ind\.$/);
+  assert.equal(await run('run_monthly_summary'), 0, 'kun én gang pr. måned');
+  // Slår man opgørelsen fra, får man den ikke
+  await call(U.Mette, 'save_push_prefs', { p_prefs: JSON.stringify({ opgoerelse: false }) });
+  await q(`update bk.settings set summary_month = null`); await q('truncate bk.push_queue');
+  await run('run_monthly_summary');
+  assert.ok(!(await inbox()).some(r => r.name.startsWith('Mette')));
+});

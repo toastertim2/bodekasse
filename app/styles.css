@@ -493,3 +493,57 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .top.slim { min-height: 6px; }
 .top.slim + .main { padding-top: 26px; }
 .ios-app .top.slim { padding-top: calc(env(safe-area-inset-top) + 12px); }
+
+/* ---------- v1.10: mindre bødekort, filtre-knap, kort på Hjem ---------- */
+.slip { padding: 11px 16px 11px 30px; border-radius: 16px; background-position: 16px 0; }
+.slip::before, .slip::after { left: 8px; }
+.slip-amt { font-size: 21px; }
+.slip-title { font-size: 17px; margin: 3px 0 1px; }
+.slip-calc { font-size: 13px; }
+.slip-reason { margin: 6px 0 6px; padding: 5px 9px; font-size: 15px; line-height: 1.4; }
+.slip-meta { font-size: 13px; margin-top: 4px; gap: 6px 10px; }
+.slip-note { margin-top: 5px; font-size: 13px; line-height: 1.4; }
+.slip .stamp { font-size: 12px; padding: 2px 8px 1px; border-width: 2px; }
+.slip .btn-row { margin-top: 9px; }
+.slip .btn.sm { min-height: 40px; }
+.list { gap: 10px; }
+.slip-foot { display: flex; margin-top: 8px; }
+.social1 { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 11px; border-radius: 999px; border: 1.5px solid var(--line);
+  background: var(--card); color: var(--muted); font: 800 13px/1 var(--font); cursor: pointer; }
+.social1.on { border-color: var(--green); background: var(--green-soft); }
+.social1 .rx-n { display: inline-flex; align-items: center; gap: 2px; color: var(--ink); }
+.social1 .rx-n b { font-weight: 900; font-size: 12px; }
+.social1 .rx-sep { opacity: .5; }
+.fbar { display: flex; gap: 8px; align-items: stretch; margin-bottom: 12px; }
+.fbar .search { flex: 1; margin: 0; }
+.fbtn { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; min-height: 48px; border-radius: 14px; border: 2px solid var(--line);
+  background: var(--card); color: var(--ink); font: 800 15px/1 var(--font); cursor: pointer; }
+.fbtn .ico { width: 20px; height: 20px; }
+.fbtn.on, .fbtn.open { border-color: var(--green); }
+.fbtn.on { background: var(--green-soft); color: var(--green); }
+.fbtn .n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--green); color: var(--card); font-size: 12px; display: inline-grid; place-items: center; }
+.fpanel { margin: -2px 0 14px; padding: 12px 14px 4px; border: 1.5px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
+.fpanel[hidden] { display: none; }
+.fp-h { font-weight: 800; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+.chips.wrap .chip { min-height: 36px; padding: 0 12px; font-size: 14px; }
+.fpanel .filters { margin: 4px 0 4px; }
+.fpanel .btn-row { align-items: center; margin: 8px 0 8px; }
+.result-line > span { display: flex; flex-direction: column; }
+.rl-f { color: var(--green); font-size: 14px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.backup-line { margin: -4px 0 14px; padding: 9px 12px; border-radius: 12px; background: var(--green-soft); font-size: 14px; }
+.backup-line.due { background: var(--amber-soft); }
+.folds { display: grid; gap: 10px; margin-top: 22px; }
+.fold { border: 1.5px solid var(--line); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
+.fold > summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 14px 16px; cursor: pointer; min-height: 56px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary h2 { font-size: 19px; flex: 1; }
+.fold-m { font-weight: 800; font-size: 14px; color: var(--muted); white-space: nowrap; }
+.fold .chev { width: 10px; height: 10px; border-right: 2.5px solid var(--muted); border-bottom: 2.5px solid var(--muted); transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s; flex: none; }
+.fold[open] .chev { transform: rotate(-135deg) translate(-2px, -2px); }
+.fold-b { padding: 0 12px 12px; }
+.fold-b .rows { box-shadow: none; }
+.fold-b .empty { margin: 0; }
+.more-link { margin-top: 10px; }
+@media (prefers-reduced-motion: reduce) { .fold .chev { transition: none; } }

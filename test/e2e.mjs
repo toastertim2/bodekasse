@@ -263,13 +263,19 @@ await shot(tim, 'fjernede-boeder', true);
 step('Afvisning med begrundelse vises under Fjernede bøder');
 
 // 10c. Regneark og bøde for sen betaling
+await tim.goto(`${BASE}/#hjem`); await tim.waitForSelector('.tip:has-text("Tid til backup")');
 await tim.goto(`${BASE}/#styring-regneark`); await tim.waitForSelector('[data-act=export]');
+assert.match(await tim.textContent('.backup-line'), /ikke hentet regnearket endnu/);
 const [dl] = await Promise.all([tim.waitForEvent('download'), tim.click('[data-act=export][data-k=boeder]')]);
 assert.match(dl.suggestedFilename(), /^boeder-\d{4}-\d\d-\d\d\.csv$/);
 const csv = (await import('node:fs')).readFileSync(await dl.path(), 'utf8');
 assert.ok(csv.startsWith('\ufeffNr;Givet;Skete;Modtager'), csv.slice(0, 60));
 assert.ok(csv.includes('Det var en joke') && csv.includes('Afvist'), 'regnearket har afvisningen');
+await tim.waitForSelector('.backup-line:has-text("Sidst hentet")');
+assert.ok((await db.query('select last_export_at from bk.settings')).rows[0].last_export_at, 'hentningen bliver husket');
 await shot(tim, 'regneark');
+await tim.goto(`${BASE}/#hjem`); await tim.waitForSelector('.balance');
+assert.equal(await tim.locator('.tip:has-text("Tid til backup")').count(), 0, 'påmindelsen forsvinder, når regnearket er hentet');
 await tim.goto(`${BASE}/#styring-indstillinger`); await tim.waitForSelector('form[data-form=late-fee]');
 assert.match(await tim.inputValue('form[data-form=late-fee] select[name=type]'), /\d+/, 'bøden for sen betaling er valgt');
 await tim.click('[data-act=run-late-fee]');
@@ -371,12 +377,18 @@ const rowInfo = (page, sel) => page.$eval(sel, row => {
   return { cls: row.className, over: row.scrollWidth - row.clientWidth, onVisible: !on || (on.left >= r.left - 1 && on.right <= r.right + 1),
            allVisible: all.every(c => c.left >= r.left - 1 && c.right <= r.right + 1), lines: new Set(all.map(c => Math.round(c.top))).size };
 });
-await np.goto(`${BASE}/#boeder`); await np.waitForSelector('.chips');
-let ri = await rowInfo(np, '.chips');
-assert.ok(ri.over > 0 && /more-r/.test(ri.cls), 'filtrene kan swipes og viser en kant: ' + JSON.stringify(ri));
-await np.click('.chips .chip:last-child'); await np.waitForTimeout(150);
-ri = await rowInfo(np, '.chips');
-assert.ok(ri.onVisible && /more-l/.test(ri.cls), 'den valgte sidste knap er synlig: ' + JSON.stringify(ri));
+await np.goto(`${BASE}/#boeder`); await np.waitForSelector('.fbtn');
+assert.ok(await np.isHidden('#fpanel'), 'filtrene er gemt bag en knap');
+await np.click('.fbtn'); await np.waitForSelector('#fpanel .chips');
+let ri = await rowInfo(np, '#fpanel .chips');
+assert.ok(ri.allVisible && ri.over <= 0, 'telefon: alle filtre ses i panelet: ' + JSON.stringify(ri));
+await np.click('#fpanel .chip:last-child'); await np.waitForSelector('.fbtn .n');
+assert.equal((await np.textContent('.fbtn .n')).trim(), '1');
+assert.match(await np.textContent('.result-line'), /Afvist/);
+await np.screenshot({ path: `${OUT}99-smal-filtre.png` });
+await np.click('#fpanel [data-act=filters-toggle]'); await np.waitForSelector('#fpanel', { state: 'hidden' });
+assert.match(await np.textContent('.result-line'), /Afvist/, 'valgte filtre ses, når panelet er lukket');
+await np.click('.result-line [data-act=fines-reset]'); await np.waitForSelector('.fbtn:not(.on)');
 await np.goto(`${BASE}/#styring-regneark`); await np.waitForSelector('.subnav');
 ri = await rowInfo(np, '.subnav');
 assert.ok(ri.onVisible, 'Styring-menuen viser den valgte side: ' + JSON.stringify(ri));
@@ -385,8 +397,8 @@ const desk = await browser.newContext({ viewport: { width: 640, height: 800 }, l
 const dp = await desk.newPage();
 await dp.goto(BASE); await dp.fill('input[name=email]', 'tim@test.dk'); await dp.fill('input[name=password]', 'hemmelig123');
 await dp.click('form[data-form=login] button[type=submit]'); await dp.waitForSelector('.balance');
-await dp.goto(`${BASE}/#boeder`); await dp.waitForSelector('.chips');
-ri = await rowInfo(dp, '.chips');
+await dp.goto(`${BASE}/#boeder`); await dp.click('.fbtn'); await dp.waitForSelector('#fpanel .chips');
+ri = await rowInfo(dp, '#fpanel .chips');
 assert.ok(ri.allVisible && ri.over <= 0, 'computer: alle filtre ses: ' + JSON.stringify(ri));
 await dp.screenshot({ path: `${OUT}99-computer-filtre.png` });
 await dp.goto(`${BASE}/#styring-raad`); await dp.waitForSelector('.subnav');
@@ -455,7 +467,8 @@ step('Indsigelse: kun én, giveren kan ikke afgøre den, afvist = dobbelt beløb
 // 16. Kommentarer og reaktioner
 await kasper.goto(`${BASE}/#boeder`); await kasper.reload(); await kasper.waitForSelector('.slip');
 const kslip = kasper.locator('.slip', { hasText: 'Radioen lå i bilen' });
-await kslip.locator('[data-act=open-fine][data-focus=comment]').click();
+assert.match(await kslip.locator('.social1').textContent(), /Reagér.*Kommentér/s);
+await kslip.locator('.social1').click();
 await kasper.waitForSelector('.sheet form[data-form=comment]');
 await kasper.fill('.sheet textarea[name=body]', 'Klassisk Anders 😅');
 await kasper.click('.sheet form[data-form=comment] button[type=submit]');
@@ -467,12 +480,15 @@ await kasper.waitForTimeout(400);
 assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, '😂');
 await shot(kasper, 'kommentarer-ark');
 await kasper.click('.sheet .x');
-await kasper.waitForSelector('.slip .social .rx.on');
-assert.match(await kslip.locator('.social').textContent(), /😂\s*1.*💬\s*1/s);
+await kasper.waitForSelector('.slip .social1.on');
+assert.match(await kslip.locator('.social1').textContent(), /😂\s*1.*💬\s*1/s);
 await kslip.scrollIntoViewIfNeeded(); await shot(kasper, 'kort-med-reaktioner');
-await kslip.locator('.social [data-act=react][data-e="😂"]').click();
-await kasper.waitForTimeout(500);
+await kslip.locator('.social1').click(); await kasper.waitForSelector('.sheet .rx-pick');
+await kasper.click('.sheet [data-act=react][data-e="🤥"]'); await kasper.waitForTimeout(500);
+assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, '🤥', 'den lange næse kan vælges');
+await kasper.click('.sheet [data-act=react][data-e="🤥"]'); await kasper.waitForTimeout(500);
 assert.equal((await db.query(`select emoji from bk.fine_reactions`)).rows[0].emoji, null, 'tryk igen fjerner reaktionen');
+await kasper.click('.sheet .x');
 await anders2.goto(`${BASE}/#boeder`); await anders2.reload(); await anders2.waitForSelector('.slip');
 await radio.locator('.slip-title').click();
 await anders2.waitForSelector('.sheet .cmt');
@@ -546,7 +562,7 @@ await mp.click('form[data-form=login] button[type=submit]'); await mp.waitForSel
 await mp.waitForTimeout(500);
 await mp.click('.me-btn'); await mp.waitForSelector('#push-sec .prefs');
 const prefBoxes = await mp.$$eval('#push-sec [data-pref]', bs => bs.map(b => [b.dataset.pref, b.checked]));
-assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true }, JSON.stringify(prefBoxes));
+assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true, opgoerelse: true }, JSON.stringify(prefBoxes));
 await mp.check('#push-sec [data-pref=kommentar]');
 await mp.waitForSelector('.toast.show');
 assert.equal((await db.query(`select push_prefs->>'kommentar' k from bk.profiles where name = 'Mette K'`)).rows[0].k, 'true');
@@ -598,16 +614,16 @@ const sheetTxt = await tim.textContent('.sheet');
 assert.match(sheetTxt, /Bødehistorik/); assert.match(sheetTxt, /Værste måned/); assert.match(sheetTxt, /Har givet/);
 await shot(tim, 'boedehistorik');
 await tim.click('.sheet .x');
-await tim.goto(`${BASE}/#boeder`); await tim.waitForSelector('.filters');
+await tim.goto(`${BASE}/#boeder`); await tim.click('.fbtn'); await tim.waitForSelector('.filters');
 await tim.selectOption('select[data-ff=fwho]', andersId); await tim.waitForSelector('.result-line');
 const andersN = (await db.query(`select count(*)::int n from bk.fines where recipient_id = $1`, [andersId])).rows[0].n;
-assert.match(await tim.textContent('.result-line'), new RegExp(`^${andersN} bøde`));
+assert.match(await tim.textContent('.result-line'), new RegExp(`Anders B${andersN} bøde`));
 await tim.fill('input[data-fsearch]', 'zzzingenting'); await tim.waitForSelector('.result-line:has-text("Ingen bøder passer")');
 await tim.fill('input[data-fsearch]', ''); await tim.click('[data-act=fines-reset]'); await tim.waitForSelector('#fine-list');
 assert.equal(await tim.$('.result-line'), null);
 await tim.selectOption('select[data-ff=fperiod]', 'maaned'); await tim.waitForSelector('.result-line');
 await shot(tim, 'filtre');
-await tim.click('[data-act=fines-reset]');
+await tim.click('[data-act=fines-reset]'); await tim.click('.fbtn'); await tim.waitForSelector('#fpanel', { state: 'hidden' });
 step('Bødehistorik med værste måned, og søgning og filtre på person, bødetype og periode');
 
 // 18d. Samme bøde til flere personer
@@ -627,6 +643,41 @@ assert.match(await tim.textContent('.done'), /Bøderne er givet[\s\S]*Kasper og 
 const both = (await db.query(`select p.name, f.status from bk.fines f join bk.profiles p on p.id = f.recipient_id where f.reason = 'Smed begge en hel pizza ud' order by p.name`)).rows;
 assert.deepEqual(both.map(r => [r.name, r.status]), [['Kasper', 'approved'], ['Mette K', 'approved']]);
 step('Samme bøde til flere personer på én gang');
+
+// 18e. Ret en bøde: giveren mens den venter (fra kortene på Hjem), bøderådet også når den er godkendt
+await tim.goto(`${BASE}/#boeder`); await tim.waitForSelector('.slip');
+await tim.locator('.slip', { hasText: 'Smed begge en hel pizza ud' }).filter({ hasText: 'Kasper' }).locator('.slip-title').click();
+await tim.waitForSelector('.sheet [data-act=edit-fine]');
+await tim.click('.sheet [data-act=edit-fine]'); await tim.waitForSelector('form[data-form=edit-fine]');
+const base = Number(await tim.getAttribute('input[data-edit-qty]', 'data-base'));
+await tim.fill('input[data-edit-qty]', '2');
+assert.equal(Number(await tim.inputValue('form[data-form=edit-fine] input[name=amount]')), base * 2, 'beløbet følger antallet');
+await tim.fill('form[data-form=edit-fine] textarea[name=reason]', 'Smed en hel pizza ud, to gange');
+await shot(tim, 'ret-boede');
+await tim.click('form[data-form=edit-fine] button[type=submit]');
+await tim.waitForSelector('.toast.show:has-text("rettet")');
+const kRow = (await db.query(`select f.amount, f.quantity, f.reason, f.status from bk.fines f join bk.profiles p on p.id = f.recipient_id where p.name = 'Kasper' and f.reason like 'Smed en hel pizza%'`)).rows[0];
+assert.deepEqual(kRow, { amount: base * 2, quantity: 2, reason: 'Smed en hel pizza ud, to gange', status: 'approved' });
+await anders2.goto(`${BASE}/#giv`); await anders2.reload(); await anders2.waitForSelector('#give-people');
+await anders2.click('#give-people .row:has-text("Kasper")');
+await anders2.fill('input[data-filter="#give-types"]', 'madspild');
+await anders2.click('#give-types .row:visible >> nth=0');
+await anders2.fill('textarea[name=reason]', 'Første tekst');
+await anders2.click('form[data-form=give] button[type=submit]');
+await anders2.waitForSelector('.done, #give-err:not([hidden])');
+assert.ok(await anders2.isVisible('.done'), 'Anders kunne ikke give bøden: ' + (await anders2.textContent('#give-err').catch(() => '')) + ' / ' + (await anders2.textContent('form[data-form=give]').catch(() => '')).slice(0, 300));
+await anders2.goto(`${BASE}/#hjem`); await anders2.waitForSelector('.fold[data-fold=givet]');
+assert.equal(await anders2.getAttribute('.fold[data-fold=givet]', 'open'), null, 'kortene er lukkede fra start');
+await anders2.click('.fold[data-fold=givet] summary');
+await anders2.waitForSelector('.fold[data-fold=givet] [data-act=edit-fine]');
+await shot(anders2, 'hjem-kort');
+await anders2.click('.fold[data-fold=givet] [data-act=edit-fine]'); await anders2.waitForSelector('form[data-form=edit-fine]');
+await anders2.fill('form[data-form=edit-fine] textarea[name=reason]', 'Rettet tekst');
+await anders2.click('form[data-form=edit-fine] button[type=submit]'); await anders2.waitForSelector('.toast.show:has-text("rettet")');
+assert.equal((await db.query(`select status from bk.fines where reason = 'Rettet tekst'`)).rows[0].status, 'pending');
+await anders2.reload(); await anders2.waitForSelector('.fold[data-fold=givet]');
+assert.notEqual(await anders2.getAttribute('.fold[data-fold=givet]', 'open'), null, 'et åbnet kort bliver ved med at være åbent');
+step('Ret en bøde (giveren mens den venter, bøderådet når den er godkendt), og kort på Hjem man kan åbne');
 
 // 19. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
 const UA = {
