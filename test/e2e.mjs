@@ -546,6 +546,24 @@ assert.equal((await db.query(`select count(*)::int n from bk.push_subs s join bk
 await shot(mp, 'push-valg');
 step(`Push: indstilling i profilen (${pushOkNow ? 'telefonen blev tilmeldt' : 'testbrowseren har ingen push-tjeneste'}), og links åbner bøden`);
 
+// 18b. Rangliste og statistik
+await tim.goto(`${BASE}/#saldo-rangliste`); await tim.waitForSelector('.row.rank');
+const kingsDb = (await db.query(`select p.name, sum(f.amount)::int s from bk.fines f join bk.profiles p on p.id = f.recipient_id
+  where f.status = 'approved' and f.created_at >= date_trunc('month', now() at time zone 'Europe/Copenhagen') at time zone 'Europe/Copenhagen'
+  group by p.name order by s desc, p.name limit 1`)).rows[0];
+assert.ok(kingsDb, 'der er bøder i denne måned');
+assert.match(await tim.textContent('.sec .rows .row.rank'), new RegExp(kingsDb.name.split(' ')[0]));
+assert.match(await tim.textContent('.sec .rows .row.rank'), /Månedens bødekonge/);
+await shot(tim, 'rangliste');
+await tim.click('[data-act=stat-period][data-p=alt]'); await tim.waitForSelector('.chip.on[data-p=alt]');
+await tim.click('.subnav a[href="#saldo-statistik"]'); await tim.waitForSelector('.big-fine');
+assert.match(await tim.textContent('main'), /Mest givne bøder/);
+assert.match(await tim.textContent('main'), /Områder/);
+await shot(tim, 'statistik', true);
+await tim.goto(`${BASE}/#hjem`); await tim.waitForSelector('.king');
+assert.match(await tim.textContent('.king'), new RegExp(kingsDb.name.split(' ')[0]));
+step('Rangliste (bødekonge og bødegivere), statistik (bøder, områder, måneder) og månedens bødekonge på Hjem');
+
 // 19. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
 const UA = {
   safari17: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',

@@ -403,3 +403,26 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .ios-app .top { padding-top: calc(env(safe-area-inset-top) + 24px); }
 .ios-app .auth-hero { padding-top: calc(32px + env(safe-area-inset-top)); }
 .ios-app .sheet { max-height: calc(100vh - env(safe-area-inset-top) - 48px); max-height: calc(100dvh - env(safe-area-inset-top) - 48px); }
+
+/* ---------- Rangliste og statistik ---------- */
+.tag.sun { background: var(--sun-soft); color: var(--amber); }
+.rk { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--soft); color: var(--muted); font: 900 15px/1 var(--font); }
+.rk1 { background: #ffcc00; color: #002f63; box-shadow: 0 0 0 2px #002f63 inset; }
+.rk2 { background: #dfe6ee; color: #34465c; }
+.rk3 { background: #f0c9a0; color: #6b3d12; }
+.row.rank .t { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.row.rank .t .tag { margin: 0; font-size: 12px; }
+.row.me { background: var(--green-soft); }
+.row.gap { min-height: 30px; justify-content: center; color: var(--muted); padding: 2px; }
+.meter { display: block; height: 7px; border-radius: 4px; background: var(--soft); margin-top: 6px; overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--btn-top), var(--btn-bot)); }
+.row.rank:first-child .meter i { background: linear-gradient(90deg, #ffd84d, #f0b400); }
+.row.month .mname { width: 38px; flex: none; font-weight: 800; color: var(--muted); }
+.row.month .meter { margin: 0 0 4px; }
+.big-fine { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; margin: 0 0 4px; }
+.big-fine b { display: block; font-size: 18px; }
+.king { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 18px; background: var(--card); border: 1.5px solid var(--line); box-shadow: var(--shadow); text-decoration: none; }
+.king .crown svg { width: 40px; height: 40px; display: block; }
+.king b { display: block; font-size: 18px; }
+.king .s { display: block; font-size: 14px; color: var(--muted); }
+.king .num { font: 900 20px/1 var(--font); white-space: nowrap; }

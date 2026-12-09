@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.6';
+const VERSION = '1.9.7';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -13,7 +13,7 @@ const coll = new Intl.Collator('da', { sensitivity: 'base', numeric: true });
 let sb = null, session = null, S = null, loading = false, reloadQueued = false, dirty = false, lastLoad = 0;
 let P = new Map(), A = new Map(), O = new Map(), CM = new Map(), RX = new Map();
 const ui = {
-  tab: 'hjem', sub: '', filter: 'alle', limit: 40, saldoArea: 'alle', give: null, giveDone: null,
+  tab: 'hjem', sub: '', filter: 'alle', limit: 40, saldoArea: 'alle', statPeriod: 'maaned', give: null, giveDone: null,
   auth: 'login', invite: '', signupAreas: null, pwAsked: false, sheetKind: ''
 };
 
@@ -197,7 +197,7 @@ function render() {
   if (!session) return renderAuth();
   if (!S) { appEl.innerHTML = `<div class="boot">${LOGO}<p class="boot-title">${APP_NAME}</p><p class="boot-sub">Henter&nbsp;…</p></div>`; return; }
   if (ui.tab === 'styring' && !hasRoles()) ui.tab = 'hjem';
-  const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewSaldo, styring: viewAdmin };
+  const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewPeople, styring: viewAdmin };
   appEl.innerHTML = header() + `<main class="main" id="main">${views[ui.tab]()}</main>` + tabbar();
   fixRows();
   if (ui.openFine) {   // åbnet fra en notifikation: vis bøden
@@ -396,7 +396,7 @@ function viewHome() {
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
   const myPays = S.payments.filter(x => x.user_id === me().id);
-  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todos.join('')}${boxOverview()}${tips.join('')}
+  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todos.join('')}${boxOverview()}${rankTeaser()}${tips.join('')}
     <section class="sec"><div class="sec-h"><h2>Mine bøder</h2>${mine.length > 4 ? '<a href="#boeder" data-act="filter-link" data-f="mig">Se alle</a>' : ''}</div>
       ${mine.length ? `<div class="list">${mine.slice(0, 4).map(f => fineCard(f)).join('')}</div>` : '<p class="empty">Du har ingen bøder. Endnu.</p>'}</section>
     ${myProps.length ? `<section class="sec"><div class="sec-h"><h2>Bøder jeg har givet</h2>${myProps.length > 3 ? '<a href="#boeder" data-act="filter-link" data-f="fra-mig">Se alle</a>' : ''}</div>
@@ -657,6 +657,106 @@ function viewSaldo() {
       <span class="r"><span class="num ${p.balance > 0 ? 'owe' : p.balance < 0 ? 'plus' : ''}">${kr(Math.abs(p.balance))}</span><span class="s">${p.balance > 0 ? 'skylder' : p.balance < 0 ? 'til gode' : 'skylder intet'}</span></span></button>`).join('')}</div>`
       : '<p class="empty">Ingen personer her.</p>'}`;
 }
+
+/* ---------- Rangliste og statistik ----------
+   Kun godkendte bøder tæller (også betalte). Tidspunktet er, hvornår bøden blev givet. */
+const PERIODS = [['maaned', 'Denne måned'], ['sidste', 'Sidste måned'], ['aar', 'I år'], ['alt', 'Altid']];
+const MONTHS = ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'];
+function periodRange(k) {
+  const n = new Date(), y = n.getFullYear(), m = n.getMonth();
+  if (k === 'maaned') return [new Date(y, m, 1), null];
+  if (k === 'sidste') return [new Date(y, m - 1, 1), new Date(y, m, 1)];
+  if (k === 'aar') return [new Date(y, 0, 1), null];
+  return [null, null];
+}
+function periodLabel(k) {
+  const n = new Date();
+  if (k === 'maaned') return MONTHS[n.getMonth()];
+  if (k === 'sidste') return MONTHS[(n.getMonth() + 11) % 12];
+  if (k === 'aar') return String(n.getFullYear());
+  return 'altid';
+}
+function statFines(k = ui.statPeriod) {
+  const [a, b] = periodRange(k);
+  return S.fines.filter(f => f.status === 'approved' && (!a || new Date(f.created_at) >= a) && (!b || new Date(f.created_at) < b));
+}
+/* Lægger bøder sammen pr. nøgle: antal og kroner, størst først. */
+function tally(fines, key) {
+  const m = new Map();
+  for (const f of fines) { const k = key(f); if (k == null) continue; const t = m.get(k) || { k, n: 0, sum: 0 }; t.n++; t.sum += f.amount; m.set(k, t); }
+  return [...m.values()].sort((a, b) => (b.sum - a.sum) || (b.n - a.n));
+}
+const meter = (v, max) => `<span class="meter"><i style="width:${max && v ? Math.max(3, 100 * v / max).toFixed(1) : 0}%"></i></span>`;
+const rankNo = (i) => `<span class="rk${i < 3 ? ' rk' + (i + 1) : ''}">${i + 1}</span>`;
+const nBoeder = (n) => `${n} ${n === 1 ? 'bøde' : 'bøder'}`;
+function periodChips() {
+  return `<div class="chips">${PERIODS.map(([k, l]) => `<button class="chip${ui.statPeriod === k ? ' on' : ''}" data-act="stat-period" data-p="${k}">${l}</button>`).join('')}</div>`;
+}
+function viewPeople() {
+  const subs = [['', 'Saldo'], ['rangliste', 'Rangliste'], ['statistik', 'Statistik']];
+  if (!subs.some(([k]) => k === ui.sub)) ui.sub = '';
+  const body = { '': viewSaldo, rangliste: viewRank, statistik: viewStats }[ui.sub]();
+  return `<nav class="subnav" aria-label="Brugere">${subs.map(([k, l]) => `<a class="chip${ui.sub === k ? ' on' : ''}" href="#saldo${k ? '-' + k : ''}">${l}</a>`).join('')}</nav>${body}`;
+}
+function rankList(rows, mine, label) {
+  if (!rows.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
+  const max = rows[0].sum, top = rows.slice(0, 10);
+  const meIdx = rows.findIndex(r => r.k === mine);
+  const row = (r, i) => `<button class="row rank${r.k === mine ? ' me' : ''}" data-act="person" data-id="${esc(r.k)}">${rankNo(i)}
+    <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 ? ` <span class="tag sun">${label}</span>` : ''}</span><span class="s">${nBoeder(r.n)}</span>${meter(r.sum, max)}</span>
+    <span class="r"><span class="num">${kr(r.sum)}</span></span></button>`;
+  return `<div class="rows">${top.map(row).join('')}${meIdx >= 10 ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
+}
+function viewRank() {
+  const fines = statFines();
+  const kings = tally(fines, f => f.recipient_id);
+  const givers = tally(fines.filter(f => f.proposer_id && f.proposer_id !== f.recipient_id), f => f.proposer_id);
+  const label = ui.statPeriod === 'maaned' || ui.statPeriod === 'sidste' ? 'Månedens bødekonge' : 'Bødekonge';
+  return `<h1 class="page-title">Rangliste</h1><p class="lead">Hvem har fået flest bøder, og hvem deler flest ud? Kun godkendte bøder tæller, og listen er sorteret efter kroner.</p>
+    ${periodChips()}
+    <section class="sec"><div class="sec-h"><h2>Bødekonger, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, label)}</section>
+    <section class="sec"><div class="sec-h"><h2>Flittigste bødegivere</h2></div><p class="small muted">Bøder givet til andre, som rådet har godkendt. Automatiske bøder tæller ikke.</p>${rankList(givers, me().id, 'Mest streng')}</section>`;
+}
+function viewStats() {
+  const fines = statFines();
+  const total = fines.reduce((t, f) => t + f.amount, 0);
+  const biggest = fines.slice().sort((a, b) => b.amount - a.amount)[0];
+  const types = tally(fines, f => f.title);
+  const areas = (S.areas || []).filter(a => a.active).map(a => {
+    const members = S.people.filter(p => p.active && String(p.area_id) === String(a.id)).length;
+    const own = fines.filter(f => String((P.get(f.recipient_id) || {}).area_id) === String(a.id));
+    const sum = own.reduce((t, f) => t + f.amount, 0);
+    return { a, members, n: own.length, sum, per: members ? Math.round(sum / members) : 0 };
+  }).sort((x, y) => (y.sum - x.sum) || (y.per - x.per));
+  const areaMax = Math.max(0, ...areas.map(x => x.sum));
+  const typeMax = types.length ? types[0].sum : 0;
+  // måned for måned i år
+  const y = new Date().getFullYear(), nowM = new Date().getMonth();
+  const months = Array.from({ length: nowM + 1 }, (_, m) => {
+    const list = S.fines.filter(f => { if (f.status !== 'approved') return false; const d = new Date(f.created_at); return d.getFullYear() === y && d.getMonth() === m; });
+    return { m, n: list.length, sum: list.reduce((t, f) => t + f.amount, 0) };
+  }).filter((x, i, arr) => x.n || arr.slice(0, i).some(z => z.n));
+  const monthMax = Math.max(0, ...months.map(x => x.sum));
+  return `<h1 class="page-title">Statistik</h1><p class="lead">Tal for godkendte bøder, ${esc(periodLabel(ui.statPeriod))}.</p>
+    ${periodChips()}
+    <div class="stats"><div class="stat"><span>Bøder</span><b>${fines.length}</b></div><div class="stat"><span>Beløb i alt</span><b>${kr(total)}</b></div><div class="stat"><span>Pr. bøde</span><b>${kr(fines.length ? Math.round(total / fines.length) : 0)}</b></div></div>
+    ${biggest ? `<button class="tip big-fine" data-act="open-fine" data-id="${esc(biggest.id)}"><span class="small muted">Største bøde</span><b>${esc(biggest.title)}</b><span>${kr(biggest.amount)} til ${esc(nm(biggest.recipient_id))}</span></button>` : ''}
+    <section class="sec"><div class="sec-h"><h2>Mest givne bøder</h2></div>
+      ${types.length ? `<div class="rows">${types.slice(0, 8).map((t, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(t.k)}</span><span class="s">${t.n} ${t.n === 1 ? 'gang' : 'gange'}</span>${meter(t.sum, typeMax)}</span><span class="r"><span class="num">${kr(t.sum)}</span></span></div>`).join('')}</div>` : '<p class="empty">Ingen bøder i perioden endnu.</p>'}</section>
+    ${areas.length ? `<section class="sec"><div class="sec-h"><h2>Områder</h2></div><p class="small muted">Bøder til folk i hvert område. "Pr. person" gør det fair, når områderne har forskelligt antal folk.</p>
+      <div class="rows">${areas.map((x, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(x.a.name)}</span><span class="s">${nBoeder(x.n)} · ${x.members} ${x.members === 1 ? 'person' : 'personer'} · ${kr(x.per)} pr. person</span>${meter(x.sum, areaMax)}</span><span class="r"><span class="num">${kr(x.sum)}</span></span></div>`).join('')}</div></section>` : ''}
+    ${months.length > 1 ? `<section class="sec"><div class="sec-h"><h2>Måned for måned i ${y}</h2></div>
+      <div class="rows">${months.map(x => `<div class="row month"><span class="mname">${MONTHS[x.m].slice(0, 3)}.</span><span class="grow">${meter(x.sum, monthMax)}<span class="s">${nBoeder(x.n)}</span></span><span class="r"><span class="num">${kr(x.sum)}</span></span></div>`).join('')}</div></section>` : ''}`;
+}
+/* Lille kort på Hjem: månedens bødekonge. */
+function rankTeaser() {
+  const kings = tally(statFines('maaned'), f => f.recipient_id);
+  if (!kings.length) return '';
+  const k = kings[0], mine = kings.findIndex(r => r.k === me().id);
+  return `<section class="sec"><div class="sec-h"><h2>Månedens bødekonge</h2><a href="#saldo-rangliste">Se ranglisten</a></div>
+    <a class="king" href="#saldo-rangliste"><span class="crown" aria-hidden="true">${CROWN}</span><span class="grow"><b>${esc(nm(k.k))}</b><span class="s">${nBoeder(k.n)} i ${MONTHS[new Date().getMonth()]}${mine > 0 ? ` · du er nr. ${mine + 1}` : mine === 0 ? ' · det er dig' : ''}</span></span><span class="num">${kr(k.sum)}</span></a></section>`;
+}
+const CROWN = '<svg viewBox="0 0 24 24"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="#ffcc00" stroke="#002f63" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="15" r="1.6" fill="#d93a26"/></svg>';
 
 /* ---------- Styring ---------- */
 function adminSubs() {
@@ -1302,6 +1402,7 @@ document.addEventListener('click', (ev) => {
     case 'filter-link': ui.filter = el.dataset.f; ui.limit = 40; return;
     case 'more': ui.limit += 40; return render();
     case 'saldo-area': ui.saldoArea = el.dataset.a; return render();
+    case 'stat-period': ui.statPeriod = el.dataset.p; return render();
     case 'person': return sheetPerson(id);
     case 'copy': return copy(el.dataset.text || '');
     case 'give-to': ui.give.to = id; ui.give.approve = true; render(); return scrollToStep(2);
