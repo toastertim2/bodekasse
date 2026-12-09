@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -854,6 +854,14 @@ function tally(fines, key) {
 const meter = (v, max) => `<span class="meter"><i style="width:${max && v ? Math.max(3, 100 * v / max).toFixed(1) : 0}%"></i></span>`;
 const rankNo = (i) => `<span class="rk${i < 3 ? ' rk' + (i + 1) : ''}">${i + 1}</span>`;
 const nBoeder = (n) => `${n} ${n === 1 ? 'bøde' : 'bøder'}`;
+/* Ranglister kan sorteres efter kroner eller antal bøder (Tims ønske). Valget huskes på telefonen. */
+const byCount = () => (ui.rankBy || store.get('rank-by')) === 'antal';
+const ranked = (rows) => byCount() ? rows.slice().sort((a, b) => (b.n - a.n) || (b.sum - a.sum)) : rows;
+function rankByChips() {
+  const c = byCount();
+  return `<div class="seg rank-by" role="radiogroup" aria-label="Sortér efter"><button class="${c ? '' : 'on'}" role="radio" aria-checked="${!c}" data-act="rank-by" data-v="kr">Flest kroner</button><button class="${c ? 'on' : ''}" role="radio" aria-checked="${c}" data-act="rank-by" data-v="antal">Flest bøder</button></div>`;
+}
+const rankRight = (r) => byCount() ? `<span class="num">${r.n}</span><span class="s">${r.n === 1 ? 'bøde' : 'bøder'}</span>` : `<span class="num">${kr(r.sum)}</span>`;
 function periodChips() {
   return `<div class="chips">${PERIODS.map(([k, l]) => `<button class="chip${ui.statPeriod === k ? ' on' : ''}" data-act="stat-period" data-p="${k}">${l}</button>`).join('')}</div>`;
 }
@@ -865,11 +873,12 @@ function viewPeople() {
 }
 function rankList(rows, mine, label) {
   if (!rows.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
-  const max = rows[0].sum, top = rows.slice(0, 10);
+  rows = ranked(rows);
+  const c = byCount(), val = (r) => c ? r.n : r.sum, max = val(rows[0]), top = rows.slice(0, 10);
   const meIdx = rows.findIndex(r => r.k === mine);
   const row = (r, i) => `<button class="row rank${r.k === mine ? ' me' : ''}" data-act="person" data-id="${esc(r.k)}">${rankNo(i)}${avatar(r.k)}
-    <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 ? ` <span class="tag sun">${label}</span>` : ''}</span><span class="s">${nBoeder(r.n)}</span>${meter(r.sum, max)}</span>
-    <span class="r"><span class="num">${kr(r.sum)}</span></span></button>`;
+    <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 ? ` <span class="tag sun">${c && /konge/i.test(label) ? 'Flest bøder' : label}</span>` : ''}</span><span class="s">${c ? kr(r.sum) : nBoeder(r.n)}</span>${meter(val(r), max)}</span>
+    <span class="r">${rankRight(r)}</span></button>`;
   return `<div class="rows">${top.map(row).join('')}${meIdx >= 10 ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
 }
 function viewRank() {
@@ -877,8 +886,8 @@ function viewRank() {
   const kings = tally(fines, f => f.recipient_id);
   const givers = tally(fines.filter(f => f.proposer_id && f.proposer_id !== f.recipient_id), f => f.proposer_id);
   const label = ui.statPeriod === 'maaned' || ui.statPeriod === 'sidste' ? 'Månedens bødekonge' : 'Bødekonge';
-  return `<h1 class="page-title">Rangliste</h1><p class="lead">Hvem har fået flest bøder, og hvem deler flest ud? Kun godkendte bøder tæller, og listen er sorteret efter kroner.</p>
-    ${periodChips()}
+  return `<h1 class="page-title">Rangliste</h1><p class="lead">Hvem har fået flest bøder, og hvem deler flest ud? Kun godkendte bøder tæller.</p>
+    ${periodChips()}${rankByChips()}
     <section class="sec"><div class="sec-h"><h2>Bødekonger, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, label)}</section>
     <section class="sec"><div class="sec-h"><h2>Flittigste bødegivere</h2></div><p class="small muted">Bøder givet til andre, som rådet har godkendt. Automatiske bøder tæller ikke.</p>${rankList(givers, me().id, 'Mest streng')}</section>
     ${streakRank()}`;
@@ -901,7 +910,7 @@ function viewStats() {
     return { a, members, n: own.length, sum, per: members ? Math.round(sum / members) : 0 };
   }).sort((x, y) => (y.sum - x.sum) || (y.per - x.per));
   const areaMax = Math.max(0, ...areas.map(x => x.sum));
-  const typeMax = types.length ? types[0].sum : 0;
+  const typesR = ranked(types), cnt = byCount(), typeMax = typesR.length ? (cnt ? typesR[0].n : typesR[0].sum) : 0;
   // måned for måned i år
   const y = new Date().getFullYear(), nowM = new Date().getMonth();
   const months = Array.from({ length: nowM + 1 }, (_, m) => {
@@ -910,11 +919,11 @@ function viewStats() {
   }).filter((x, i, arr) => x.n || arr.slice(0, i).some(z => z.n));
   const monthMax = Math.max(0, ...months.map(x => x.sum));
   return `<h1 class="page-title">Statistik</h1><p class="lead">Tal for godkendte bøder, ${esc(periodLabel(ui.statPeriod))}.</p>
-    ${periodChips()}
+    ${periodChips()}${rankByChips()}
     <div class="stats"><div class="stat"><span>Bøder</span><b>${fines.length}</b></div><div class="stat"><span>Beløb i alt</span><b>${kr(total)}</b></div><div class="stat"><span>Pr. bøde</span><b>${kr(fines.length ? Math.round(total / fines.length) : 0)}</b></div></div>
     ${biggest ? `<button class="tip big-fine" data-act="open-fine" data-id="${esc(biggest.id)}"><span class="small muted">Største bøde</span><b>${esc(biggest.title)}</b><span>${kr(biggest.amount)} til ${esc(nm(biggest.recipient_id))}</span></button>` : ''}
     <section class="sec"><div class="sec-h"><h2>Mest givne bøder</h2></div>
-      ${types.length ? `<div class="rows">${types.slice(0, 8).map((t, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(t.k)}</span><span class="s">${t.n} ${t.n === 1 ? 'gang' : 'gange'}</span>${meter(t.sum, typeMax)}</span><span class="r"><span class="num">${kr(t.sum)}</span></span></div>`).join('')}</div>` : '<p class="empty">Ingen bøder i perioden endnu.</p>'}</section>
+      ${typesR.length ? `<div class="rows">${typesR.slice(0, 8).map((t, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(t.k)}</span><span class="s">${cnt ? kr(t.sum) : `${t.n} ${t.n === 1 ? 'gang' : 'gange'}`}</span>${meter(cnt ? t.n : t.sum, typeMax)}</span><span class="r">${cnt ? `<span class="num">${t.n}</span><span class="s">${t.n === 1 ? 'gang' : 'gange'}</span>` : `<span class="num">${kr(t.sum)}</span>`}</span></div>`).join('')}</div>` : '<p class="empty">Ingen bøder i perioden endnu.</p>'}</section>
     ${areas.length ? `<section class="sec"><div class="sec-h"><h2>Områder</h2></div><p class="small muted">Bøder til folk i hvert område. "Pr. person" gør det fair, når områderne har forskelligt antal folk.</p>
       <div class="rows">${areas.map((x, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(x.a.name)}</span><span class="s">${nBoeder(x.n)} · ${x.members} ${x.members === 1 ? 'person' : 'personer'} · ${kr(x.per)} pr. person</span>${meter(x.sum, areaMax)}</span><span class="r"><span class="num">${kr(x.sum)}</span></span></div>`).join('')}</div></section>` : ''}
     ${months.length > 1 ? `<section class="sec"><div class="sec-h"><h2>Måned for måned i ${y}</h2></div>
@@ -1717,9 +1726,67 @@ function sheetPerson(id) {
     <div class="stats" style="margin-top:12px"><div class="stat"><span>${p.balance < 0 ? 'Til gode' : 'Skylder'}</span><b>${kr(Math.abs(p.balance || 0))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(p.paid)}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(p.fined)}</b></div></div>
     ${p.active && (!isMe || S.settings.allow_self_fine) ? `<button class="btn primary block give-p" data-act="give-person" data-id="${esc(id)}">${isMe ? 'Giv dig selv en bøde' : `Giv ${esc(p.name.split(' ')[0])} en bøde`}</button>` : ''}
     ${me().can_cash ? `<button class="btn ${p.active && (!isMe || S.settings.allow_self_fine) ? 'ghost' : 'primary'} block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${isMe ? 'dig selv' : esc(p.name.split(' ')[0])}</button>` : ''}
+    ${trophySection(id)}
     ${admin}
     ${fineHistory(id, fines)}
     ${pays.length ? `<section class="sec"><div class="sec-h"><h2>Betalinger</h2></div><div class="rows">${pays.map(x => payRow(x, false).replace('</div>', '') + (me().can_cash && x.status === 'confirmed' ? `<button class="btn ghost sm" data-act="cancel-pay" data-id="${esc(x.id)}">Fortryd</button>` : '') + '</div>').join('')}</div></section>` : ''}`);
+}
+/* Trofæer (Tims ønske): regnes ud fra alle godkendte bøder og vises kun på en persons side. */
+function topBy(list, keyFn, valFn = () => 1, min = 1) {
+  const m = new Map();
+  for (const x of list) { const k = keyFn(x); if (k) m.set(k, (m.get(k) || 0) + valFn(x)); }
+  let best = 0; for (const v of m.values()) best = Math.max(best, v);
+  if (best < min) return { ids: [], best: 0 };
+  return { ids: [...m.entries()].filter(([, v]) => v === best).map(([k]) => k), best, m };
+}
+function trophies(id) {
+  const ok = S.fines.filter(f => f.status === 'approved'), out = [];
+  const add = (icon, title, text) => out.push({ icon, title, text });
+  const colleague = ok.filter(f => f.proposer_id);
+  // Flest af en bestemt bøde (mindst 2 gange, delt ved lige)
+  const byType = new Map();
+  for (const f of colleague) { const k = f.title; if (!byType.has(k)) byType.set(k, []); byType.get(k).push(f); }
+  for (const [title, list] of byType) {
+    const t = topBy(list, f => f.recipient_id, () => 1, 2);
+    if (t.ids.includes(id)) add('🎯', `${title}-mester`, `Har fået "${title}" flest gange: ${t.best} gange${t.ids.length > 1 ? ' (delt)' : ''}.`);
+  }
+  const k = topBy(ok, f => f.recipient_id, f => f.amount);
+  if (k.ids.includes(id)) add('👑', 'Bødekonge gennem tiden', `Flest kroner i bøder i alt: ${kr(k.best)}`);
+  const big = ok.slice().sort((a, b) => b.amount - a.amount)[0];
+  if (big && big.recipient_id === id) add('💸', 'Største enkeltbøde', `${big.title} til ${kr(big.amount)}`);
+  const first = ok.filter(f => f.proposer_id).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0];
+  if (first && first.recipient_id === id) add('🥇', 'Første offer', `Fik den allerførste bøde i bødekassen: ${first.title}.`);
+  const judge = topBy(colleague.filter(f => f.proposer_id !== f.recipient_id), f => f.proposer_id, () => 1, 3);
+  if (judge.ids.includes(id)) add('🔨', 'Den strenge dommer', `Har givet flest bøder til andre: ${judge.best}.`);
+  const self = topBy(colleague.filter(f => f.proposer_id === f.recipient_id), f => f.recipient_id, () => 1, 1);
+  if (self.ids.includes(id)) add('🙈', 'Ærlig sjæl', `Har givet sig selv flest bøder: ${self.best}.`);
+  const rx = topBy(ok, f => f.recipient_id, f => (RX.get(String(f.id)) || []).length, 3);
+  if (rx.ids.includes(id)) add('🎭', 'Publikumsfavorit', `Flest reaktioner på sine bøder: ${rx.best}.`);
+  const talk = topBy(S.comments || [], c => c.user_id, () => 1, 3);
+  if (talk.ids.includes(id)) add('💬', 'Mest snakkesalig', `Har skrevet flest kommentarer: ${talk.best}.`);
+  // Månedens bødekonge i tidligere måneder, og ugens bøde i tidligere uger
+  const now = new Date(), months = new Map();
+  for (const f of ok) { const d = new Date(f.created_at); if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) continue;
+    const key = `${d.getFullYear()}-${d.getMonth()}`; if (!months.has(key)) months.set(key, []); months.get(key).push(f); }
+  const monthWins = [...months.values()].filter(list => topBy(list, f => f.recipient_id, f => f.amount).ids[0] === id).length;
+  if (monthWins) add('🏆', 'Månedens bødekonge', monthWins === 1 ? 'Har vundet én måned.' : `Har vundet ${monthWins} måneder.`);
+  if (ok.length) {
+    const firstWeek = weekStart(new Date(Math.min(...ok.map(f => Date.parse(f.created_at))))), thisWeek = weekStart();
+    let weekWins = 0;
+    for (const w = new Date(firstWeek); w < thisWeek; w.setDate(w.getDate() + 7)) { const t = weekTop(new Date(w)); if (t && t.f.recipient_id === id) weekWins++; }
+    if (weekWins) add('🏅', 'Ugens bøde', weekWins === 1 ? 'Har haft ugens bøde én gang.' : `Har haft ugens bøde ${weekWins} gange.`);
+  }
+  const objs = [...O.values()].filter(o => o.user_id === id);
+  if (objs.some(o => o.status === 'accepted')) add('⚖️', 'Frikendt', 'Har vundet en indsigelse.');
+  if (objs.some(o => o.status === 'rejected')) add('🤡', 'Dobbelt op', 'Tabte en indsigelse og fik bøden fordoblet.');
+  if (S.settings.artig_type_id && ok.some(f => f.recipient_id === id && !f.proposer_id && String(f.fine_type_id) === String(S.settings.artig_type_id))) add('😇', 'Artig', 'Har fået Artigbøden for en måned uden bøder.');
+  return out;
+}
+function trophySection(id) {
+  const t = trophies(id);
+  return `<section class="sec"><div class="sec-h"><h2>Trofæer${t.length ? ` (${t.length})` : ''}</h2></div>
+    ${t.length ? `<div class="trophies">${t.map(x => `<div class="trophy-c"><span class="ti" aria-hidden="true">${x.icon}</span><span class="grow"><b>${esc(x.title)}</b><span>${esc(x.text)}</span></span></div>`).join('')}</div>`
+      : '<p class="empty">Ingen trofæer endnu.</p>'}</section>`;
 }
 /* Bødehistorik for én person: nøgletal, værste måned og bøderne måned for måned. */
 function fineHistory(id, fines) {
@@ -1885,6 +1952,7 @@ document.addEventListener('click', (ev) => {
       return;
     }
     case 'stat-period': ui.statPeriod = el.dataset.p; return render();
+    case 'rank-by': ui.rankBy = el.dataset.v; store.set('rank-by', el.dataset.v); return render();
     case 'fines-reset': ui.fq = ''; ui.fwho = ''; ui.ftype = ''; ui.fperiod = 'alt'; ui.filter = 'alle'; ui.limit = 40; return render();
     case 'filters-toggle': ui.fOpen = !ui.fOpen; return render();
     case 'edit-fine': { const f = findFine(id); if (f) sheetEditFine(f); return; }

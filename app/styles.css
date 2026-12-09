@@ -611,3 +611,13 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .streak { margin-top: 4px; font-weight: 800; color: var(--orange); }
 .streak.cold { color: var(--muted); font-weight: 600; font-size: 14px; }
 .streak-news { display: grid; gap: 2px; width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+
+/* v1.14: trofæer på en persons side */
+.trophies { display: grid; gap: 8px; }
+.trophy-c { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: var(--card); border: 1.5px solid var(--line); }
+.trophy-c .ti { font-size: 28px; line-height: 1; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--sun-soft); flex: none; }
+.trophy-c .grow { display: grid; gap: 1px; min-width: 0; }
+.trophy-c b { font-weight: 900; overflow-wrap: anywhere; }
+.trophy-c span span { font-size: 13px; color: var(--muted); }
+.rank-by { margin: 10px 0 4px; }
+.row.rank .r .s { display: block; text-align: right; font-size: 12px; color: var(--muted); }
