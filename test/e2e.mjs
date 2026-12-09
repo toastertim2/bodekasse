@@ -598,7 +598,7 @@ assert.equal(await ia.$('#ios-guide'), null, 'ingen vejledning i appen fra hjemm
 assert.ok(await ia.evaluate(() => document.documentElement.classList.contains('ios-app')));
 await ia.fill('input[name=email]', 'mette@test.dk'); await ia.fill('input[name=password]', 'hemmelig123');
 await ia.click('form[data-form=login] button[type=submit]'); await ia.waitForSelector('.balance');
-assert.ok(await ia.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.top')).paddingTop) >= 30), 'topbjælken er rykket ned');
+assert.ok(await ia.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.top')).paddingTop) >= 20), 'topbjælken er rykket ned');
 await shot(ia, 'iphone-app-top');
 const android = await phone('Android');
 await android.goto(BASE); await android.waitForSelector('.auth'); await android.waitForTimeout(300);

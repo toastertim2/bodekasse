@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.9.4';
+const VERSION = '1.9.5';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
