@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.14.2';
+const VERSION = '1.14.3';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -855,6 +855,7 @@ const meter = (v, max) => `<span class="meter"><i style="width:${max && v ? Math
 const rankNo = (i) => `<span class="rk${i < 3 ? ' rk' + (i + 1) : ''}">${i + 1}</span>`;
 const nBoeder = (n) => `${n} ${n === 1 ? 'bøde' : 'bøder'}`;
 /* Ranglister vises to gange: efter antal bøder og efter kroner (Tims ønske: antal først). */
+const RANK_TOP = 5; // Tim: kun top 5 (plus en selv, hvis man er længere nede)
 const byN = (rows) => rows.slice().sort((a, b) => (b.n - a.n) || (b.sum - a.sum));
 const rankRight = (r, c) => c ? `<span class="num">${r.n}</span><span class="s">${r.n === 1 ? 'bøde' : 'bøder'}</span>` : `<span class="num">${kr(r.sum)}</span>`;
 function periodChips() {
@@ -869,12 +870,12 @@ function viewPeople() {
 function rankList(rows, mine, label, c) {
   if (!rows.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
   if (c) rows = byN(rows);
-  const val = (r) => c ? r.n : r.sum, max = val(rows[0]), top = rows.slice(0, 10);
+  const val = (r) => c ? r.n : r.sum, max = val(rows[0]), top = rows.slice(0, RANK_TOP);
   const meIdx = rows.findIndex(r => r.k === mine);
   const row = (r, i) => `<button class="row rank${r.k === mine ? ' me' : ''}" data-act="person" data-id="${esc(r.k)}">${rankNo(i)}${avatar(r.k)}
     <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 && label ? ` <span class="tag sun">${esc(label)}</span>` : ''}</span><span class="s">${c ? kr(r.sum) : nBoeder(r.n)}</span>${meter(val(r), max)}</span>
     <span class="r">${rankRight(r, c)}</span></button>`;
-  return `<div class="rows">${top.map(row).join('')}${meIdx >= 10 ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
+  return `<div class="rows">${top.map(row).join('')}${meIdx >= RANK_TOP ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
 }
 function viewRank() {
   const fines = statFines();
@@ -910,7 +911,7 @@ function viewStats() {
   const typeRows = (list, cnt) => {
     if (!list.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
     const max = cnt ? list[0].n : list[0].sum;
-    return `<div class="rows">${list.slice(0, 8).map((t, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(t.k)}</span><span class="s">${cnt ? kr(t.sum) : `${t.n} ${t.n === 1 ? 'gang' : 'gange'}`}</span>${meter(cnt ? t.n : t.sum, max)}</span><span class="r">${cnt ? `<span class="num">${t.n}</span><span class="s">${t.n === 1 ? 'gang' : 'gange'}</span>` : `<span class="num">${kr(t.sum)}</span>`}</span></div>`).join('')}</div>`;
+    return `<div class="rows">${list.slice(0, RANK_TOP).map((t, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(t.k)}</span><span class="s">${cnt ? kr(t.sum) : `${t.n} ${t.n === 1 ? 'gang' : 'gange'}`}</span>${meter(cnt ? t.n : t.sum, max)}</span><span class="r">${cnt ? `<span class="num">${t.n}</span><span class="s">${t.n === 1 ? 'gang' : 'gange'}</span>` : `<span class="num">${kr(t.sum)}</span>`}</span></div>`).join('')}</div>`;
   };
   // måned for måned i år
   const y = new Date().getFullYear(), nowM = new Date().getMonth();
