@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.14.1';
+const VERSION = '1.14.2';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -954,10 +954,10 @@ function weekTeaser() {
   if (!top) { top = weekTop(last); label = 'Sidste uges bøde'; note = 'Reagér på denne uges bøder for at vælge den næste.'; }
   if (!top) return '';
   const f = top.f, rx = RX.get(String(f.id)) || [];
-  const emojis = EMOJI.map(e => [e, rx.filter(r => r.emoji === e).length]).filter(([, c]) => c).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([e, c]) => `${e} ${c}`).join('  ');
+  const emojis = EMOJI.map(e => [e, rx.filter(r => r.emoji === e).length]).filter(([, c]) => c).sort((a, b) => b[1] - a[1]).map(([e, c]) => `<span class="rx-n">${e} ${c}</span>`).join('');
   return `<section class="sec"><div class="sec-h"><h2>${label}</h2></div>
     <button class="week-fine" data-act="open-fine" data-id="${esc(f.id)}"><span class="trophy" aria-hidden="true">🏆</span><span class="grow"><span class="t">${esc(nm(f.recipient_id))} fik ${esc(f.title)}</span>
-      <span class="s">${emojis}${top.c ? ` · 💬 ${top.c}` : ''}</span></span><span class="num">${kr(f.amount)}</span></button>
+      <span class="s rx-all">${emojis}${top.c ? `<span class="rx-n">💬 ${top.c}</span>` : ''}</span></span><span class="num">${kr(f.amount)}</span></button>
     <p class="small muted" style="margin-top:6px">${note}</p></section>`;
 }
 /* Streaks: dage siden ens seneste godkendte bøde fra en kollega (automatiske tæller ikke), eller siden man blev oprettet. */

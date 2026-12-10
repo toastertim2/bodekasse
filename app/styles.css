@@ -620,3 +620,6 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .trophy-c b { font-weight: 900; overflow-wrap: anywhere; }
 .trophy-c span span { font-size: 13px; color: var(--muted); }
 .row.rank .r .s { display: block; text-align: right; font-size: 12px; color: var(--muted); }
+/* v1.14.2: alle reaktioner vises og brydes pænt over flere linjer */
+.social1 { flex-wrap: wrap; max-width: 100%; row-gap: 4px; }
+.week-fine .rx-all { display: flex; flex-wrap: wrap; gap: 2px 10px; }

@@ -754,8 +754,11 @@ assert.equal((await db.query('select count(*)::int n from bk.fines where undone'
 await tim.waitForSelector('.picked:has-text("Kasper")');
 await db.query(`insert into bk.reactions (fine_id, user_id, emoji) select f.id, p.id, '🔥' from bk.fines f, bk.profiles p
   where f.status = 'approved' and not f.undone and p.name = 'Kasper' order by f.id desc limit 1 on conflict do nothing`);
+for (const e of ['😂', '👍', '👎', '😮', '🤡', '🤥']) await db.query(`insert into bk.reactions (fine_id, user_id, emoji) select f.id, p.id, $1 from bk.fines f, bk.profiles p
+  where f.status = 'approved' and not f.undone and p.name = 'Kasper' order by f.id desc limit 1 on conflict do nothing`, [e]);
 await tim.goto(`${BASE}/#hjem`); await tim.reload(); await tim.waitForSelector('.week-fine');
 assert.match(await tim.textContent('.week-fine'), /fik .*🔥 1/s);
+assert.equal(await tim.$$eval('.week-fine .rx-n', els => els.filter(e => !e.textContent.includes('💬')).length), 7, 'alle 7 reaktioner vises på Ugens bøde');
 await tim.locator('.week-fine').scrollIntoViewIfNeeded(); await shot(tim, 'ugens-boede');
 await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');
 await tim.click('#saldo-list .row:has-text("Mette")'); await tim.waitForSelector('.sheet .streak');
