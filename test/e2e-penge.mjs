@@ -271,6 +271,13 @@ async function typeListOnce() {
     const stepTop = (i) => p.evaluate(n => Math.round(document.querySelectorAll('.step-h')[n].getBoundingClientRect().top), i);
     await tab(p, 'giv');
     assert.equal(await shown('#give-people'), 5);
+    // Chrome viser ikke fejlen: på iPhone kunne siden slet ikke rulle, da hjemmeskærm-appen havde overscroll-behavior på html (v1.15.3)
+    const locks = await p.evaluate(() => {
+      const root = document.documentElement; root.classList.add('ios-app');
+      const r = [root, document.body].flatMap(e => { const c = getComputedStyle(e); return [c.overscrollBehaviorY, c.touchAction, c.overflowY === 'hidden' ? 'hidden' : 'auto']; });
+      root.classList.remove('ios-app'); return r;
+    });
+    assert.ok(locks.every(v => v === 'auto'), 'intet må låse rulningen på iPhone: ' + locks);
     const n = (await one('select count(*)::int n from bk.profiles where active')).n;
     const people = await p.locator('#give-people .row').count();
     assert.ok(people >= n - 1 && people >= 39, 'alle kolleger er i listen: ' + people);

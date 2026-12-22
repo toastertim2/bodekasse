@@ -501,9 +501,8 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .top.slim + .main { padding-top: 26px; }
 .ios-app .top.slim { padding-top: calc(env(safe-area-inset-top) + 12px); }
 .ios-app .step { scroll-margin-top: calc(env(safe-area-inset-top) + 42px); }
-/* iPhone: når siden trækkes forbi bunden, forsvinder den grønne topkant (WebKit-fejl 330140 med position: sticky).
-   Siden stopper derfor ved kanten i stedet for at fjedre. Kun i hjemmeskærm-appen, så "træk for at opdatere" i browseren bliver. */
-html.ios-app { overscroll-behavior-y: none; }
+/* Brug IKKE overscroll-behavior på html eller body: med v1.15.3 kunne siden slet ikke rulle i hjemmeskærm-appen på iPhone.
+   At den grønne topkant kort forsvinder, når siden trækkes forbi bunden, er WebKit-fejl 330140 (position: sticky). */
 
 /* ---------- v1.10: mindre bødekort, filtre-knap, kort på Hjem ---------- */
 .slip { padding: 11px 16px 11px 30px; border-radius: 16px; background-position: 16px 0; }
