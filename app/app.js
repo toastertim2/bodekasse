@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.15.5';
+const VERSION = '1.15.6';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -1717,7 +1717,7 @@ function sheetFine(f, focus) {
       ${who.length ? `<p class="small muted" style="margin-top:8px">${who.map(([e, l]) => `${e} ${esc(l.join(', '))}`).join(' · ')}</p>` : ''}</section>
     <section class="sec" id="cmts"><h3 class="mini-h">Kommentarer${cm.length ? ` (${cm.length})` : ''}</h3>
       ${cm.length ? `<div class="cmts">${cm.map(c => `<div class="cmt"><span class="av">${esc(initials(nm(c.user_id)))}</span><div class="grow"><p class="cmt-h"><b>${esc(nm(c.user_id))}</b> <span class="muted">${esc(fmtWhen(c.created_at))}</span></p><p class="cmt-b">${withMentions(c.body)}</p></div>${c.user_id === me().id || me().is_admin ? `<button class="linkbtn small" data-act="hide-comment" data-id="${esc(c.id)}" data-f="${esc(f.id)}">Fjern</button>` : ''}</div>`).join('')}</div>` : '<p class="muted small">Ingen kommentarer endnu.</p>'}
-      <form data-form="comment" data-id="${esc(f.id)}" class="cmt-form" novalidate><textarea class="inp" name="body" maxlength="500" rows="2" placeholder="Skriv en kommentar. Skriv @ for at nævne nogen" aria-label="Skriv en kommentar" data-mention></textarea><div class="ment-list" role="listbox" aria-label="Nævn en kollega" hidden></div><p class="err" hidden></p><button class="btn primary" type="submit">Send</button></form></section>`);
+      <form data-form="comment" data-id="${esc(f.id)}" class="cmt-form" novalidate><div class="cmt-box"><textarea name="body" maxlength="500" rows="2" placeholder="Skriv en kommentar. Skriv @ for at nævne nogen" aria-label="Skriv en kommentar" data-mention></textarea><div class="ment-list" role="listbox" aria-label="Nævn en kollega" hidden></div><button class="btn primary sm" type="submit">Send</button></div><p class="err" hidden></p></form></section>`);
   const box = $('.sheet', sheetEl);
   if (keep != null && box) box.scrollTop = keep;
   if (focus === 'comment' || focus === 'end') { const c = $('#cmts', sheetEl); if (c) c.scrollIntoView({ block: focus === 'end' ? 'end' : 'start' }); }
@@ -2005,6 +2005,7 @@ const intOf = (v) => { const n = parseInt(String(v || '').replace(/\D/g, ''), 10
 // Tryk på et navn i @-listen må ikke lukke tastaturet.
 document.addEventListener('mousedown', (ev) => { if (ev.target.closest && ev.target.closest('.ment-list')) ev.preventDefault(); });
 document.addEventListener('click', (ev) => {
+  if (ev.target.matches('.cmt-box')) return $('textarea', ev.target).focus();   // den tomme plads ved siden af Send hører til feltet
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;

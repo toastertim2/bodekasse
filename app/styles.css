@@ -391,7 +391,14 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .cmt-h { margin: 0; font-size: 14px; }
 .cmt-b { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cmt-form { display: grid; gap: 8px; }
-.cmt-form .btn { justify-self: end; }
+/* Send ligger inde i feltet, så man kan se, at knappen hører til kommentaren. Rammen er feltets, og teksten når aldrig ind under knappen. */
+.cmt-box { display: grid; border: 2px solid var(--line); border-radius: 18px; background: var(--card); cursor: text; }
+.cmt-box:focus-within { border-color: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 22%, transparent); }
+.cmt-box textarea { display: block; width: 100%; min-height: 62px; max-height: 152px; padding: 10px 14px 4px; border: 0; border-radius: 16px; outline: none;
+  background: transparent; font-size: 16px; font-weight: 600; line-height: 1.45; resize: none; field-sizing: content; }
+.cmt-box .btn { justify-self: end; margin: 2px 6px 8px; }
+.cmt-box .ment-list { margin: 0 8px 6px; box-shadow: none; }
+.cmt-form .err { margin: 0; }
 .remind .btn { margin-top: 10px; }
 
 /* iPhone: vejledning til at lægge appen på hjemmeskærmen */

@@ -727,6 +727,15 @@ await tim.click('.picked [data-act=give-clear]');
 await tim.goto(`${BASE}/#boeder`); await tim.waitForSelector('.slip');
 await tim.locator('.slip .social1').first().click(); await tim.waitForSelector('.sheet .cmt-form');
 await db.query('truncate bk.push_queue');
+// Send ligger inde i kommentarfeltet, under teksten, også når kommentaren er lang
+const cmtBox = () => tim.evaluate(() => { const r = (q) => document.querySelector('.sheet .cmt-box' + q).getBoundingClientRect(), b = r(''), t = r(' textarea'), s = r(' button[type=submit]');
+  return { inside: s.left > b.left && s.right < b.right && s.bottom < b.bottom, free: s.top >= t.bottom, h: t.height }; });
+const cmtShort = await cmtBox();
+assert.ok(cmtShort.inside && cmtShort.free, 'Send er inde i feltet uden at dække teksten');
+await tim.fill('.sheet .cmt-form textarea', 'En lang kommentar, der fylder flere linjer. '.repeat(6));
+const cmtLong = await cmtBox();
+assert.ok(cmtLong.inside && cmtLong.free && cmtLong.h > cmtShort.h, 'feltet vokser med teksten, og Send bliver inde i det');
+await tim.fill('.sheet .cmt-form textarea', '');
 await tim.click('.sheet .cmt-form textarea'); await tim.keyboard.type('Hej @Met');
 await tim.waitForSelector('.sheet .ment-list:not([hidden]) .ment-opt');
 assert.deepEqual(await tim.$$eval('.sheet .ment-opt', bs => bs.map(b => b.lastElementChild.textContent.trim())), ['Mette K']);
