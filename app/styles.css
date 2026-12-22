@@ -106,12 +106,13 @@ p { margin: 0; }
 .tab svg { width: 24px; height: 24px; fill: currentColor; box-sizing: content-box; padding: 3px 16px; border-radius: 999px; }
 .tab.on { color: var(--green); }
 .tab.on svg { background: var(--green-soft); }
-.badge { position: absolute; top: 5px; left: calc(50% + 8px); min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+.badge { position: absolute; top: 5px; right: max(2px, calc(50% - 34px)); min-width: 14px; height: 20px; padding: 0 4px; border-radius: 12px;
   background: var(--red); color: #fff; font: 900 12px/20px var(--font); text-align: center; border: 2px solid var(--card); box-sizing: content-box; }
 
 /* ---------- Sektioner ---------- */
 .sec { margin-top: 30px; }
 .sec:first-child { margin-top: 4px; }
+#season + form > .sec:first-child { margin-top: 30px; }
 .sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .sec-h h2 { font-size: 23px; }
 .sec-h a, .linkbtn { color: var(--green); font-weight: 800; font-size: 15px; background: none; border: 0; padding: 8px 0; cursor: pointer; text-decoration: none; }
@@ -439,7 +440,8 @@ textarea.inp { min-height: 96px; resize: vertical; line-height: 1.45; }
 .king .crown svg { width: 40px; height: 40px; display: block; }
 .king b { display: block; font-size: 18px; }
 .king .s { display: block; font-size: 14px; color: var(--muted); }
-.king .num { font: 900 20px/1 var(--font); white-space: nowrap; }
+.king .grow { flex: 1; min-width: 0; }
+.king .num { flex: none; font: 900 20px/1 var(--font); white-space: nowrap; }
 
 /* ---------- Profilbilleder ---------- */
 .av.pic, .me-av.pic { padding: 0; overflow: hidden; background: var(--soft); }

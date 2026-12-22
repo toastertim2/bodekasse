@@ -870,3 +870,83 @@ test('fortryd, afstemning af kassen, ugens bøde og streaks', async () => {
   const prefs = (await call(U.Ulla, 'push_info')).prefs;
   assert.deepEqual([prefs.ugens, prefs.streak], [true, true]);
 });
+
+test('sæsonpause: ingen automatiske bøder eller beskeder, og Artigbøden gælder kun hele måneder', async () => {
+  const set = async () => (await q('select * from bk.settings where id = 1'))[0];
+  const monthly = async () => {
+    await q('truncate bk.late_fee_runs, bk.artig_runs, bk.reminder_runs, bk.push_queue');
+    await q('update bk.settings set summary_month = null, weekly_sent = null, export_next_at = null');
+  };
+  const autoFines = async () => (await q('select count(*)::int n from bk.fines where proposer_id is null'))[0].n;
+  await rejects(call(U.Kurt, 'admin_set_season', { p_paused: true }), /Kun administratorer/);
+  await rejects(call(U.Tim, 'admin_set_season', { p_paused: null }), /Vælg, om/);
+  await rejects(call(null, 'admin_set_season', { p_paused: true }), /permission denied/);
+
+  // Pause: alt det automatiske giver 0, selv om nogen skylder penge
+  await monthly();
+  await call(U.Tim, 'admin_set_season', { p_paused: true });
+  assert.equal((await call(U.Kurt, 'app_state')).settings.season_paused, true, 'alle kan se, at der er pause');
+  const before = await autoFines();
+  assert.ok((await q('select count(*)::int n from bk.profiles p where p.active and bk.late_owed(p.id) > 0'))[0].n > 0, 'nogen skylder');
+  await q('select bk.run_monthly_fees()');
+  for (const f of ['run_late_fees', 'run_artig_fees', 'run_pay_reminder', 'run_monthly_summary', 'run_weekly_fine', 'run_export_reminder']) {
+    assert.equal((await q(`select bk.${f}() n`))[0].n, 0, f);
+  }
+  assert.equal(await autoFines(), before);
+  assert.equal((await q('select count(*)::int n from bk.push_queue'))[0].n, 0, 'ingen beskeder');
+  assert.equal((await q('select count(*)::int n from bk.late_fee_runs'))[0].n, 0, 'måneden er ikke brugt op');
+
+  // Et fejltryk samme dag starter ikke en ny sæson
+  await q('update bk.settings set season_start = null');
+  await call(U.Tim, 'admin_set_season', { p_paused: false });
+  assert.equal((await set()).season_start, null);
+  await call(U.Tim, 'admin_set_season', { p_paused: true });
+  await q(`update bk.settings set season_paused_at = now() - interval '90 days'`);
+  await call(U.Tim, 'admin_set_season', { p_paused: false });
+  const today = (await q('select bk.today()::text d'))[0].d;
+  assert.equal((await q('select season_start::text d from bk.settings'))[0].d, today, 'sæsonen starter i dag');
+
+  // Sidste måned lå før sæsonen: ingen Artigbøde og ingen opgørelse, men sen betaling og backup kører igen
+  assert.equal((await q('select bk.run_artig_fees() n'))[0].n, 0);
+  assert.equal((await q('select bk.run_monthly_summary() n'))[0].n, 0);
+  assert.ok((await q('select bk.run_late_fees() n'))[0].n > 0);
+  assert.ok((await q('select bk.run_export_reminder() n'))[0].n > 0);
+
+  // Sæsonen i gang hele sidste måned: kun dem, der var oprettet før den 1., får Artigbøden
+  await monthly();
+  const first = `(date_trunc('month', bk.today()::timestamp) - interval '1 month')`;
+  await q(`update bk.settings set season_start = ${first}::date`);
+  await q(`update bk.fines set created_at = now() where created_at < now()`);
+  await q(`update bk.profiles set created_at = now() - interval '200 days'`);
+  await q(`update bk.profiles set created_at = (${first} + interval '1 minute') at time zone 'Europe/Copenhagen' where id = $1`, [U.Kurt]);
+  await q(`update bk.profiles set created_at = (${first} - interval '1 minute') at time zone 'Europe/Copenhagen' where id = $1`, [U.Kasper]);
+  const maxId = (await q('select max(id)::bigint m from bk.fines'))[0].m;
+  assert.ok((await q('select bk.run_artig_fees() n'))[0].n > 0);
+  const got = (await q('select recipient_id from bk.fines where id > $1', [maxId])).map(r => r.recipient_id);
+  assert.ok(got.includes(U.Kasper), 'oprettet lige før den 1.');
+  assert.ok(!got.includes(U.Kurt), 'oprettet lige efter den 1.');
+});
+
+test('en fortrudt eller tilbagetrukket bøde kan sendes igen med det samme', async () => {
+  const type = (await q(`select id from bk.fine_types where title = 'Glemt radio'`))[0].id;
+  const send = (amount) => call(U.Tim, 'propose_fine', { p_recipient: U.Viggo, p_type: type, p_quantity: 1, p_amount: amount, p_reason: 'Send igen' });
+  const a = await send(20);
+  await rejects(send(40), /præcis den samme/);
+  await call(U.Tim, 'undo_fines', { p_ids: [a] });
+  const b = await send(40);
+  await rejects(send(40), /præcis den samme/);
+  await call(U.Tim, 'withdraw_fine', { p_id: b });
+  assert.ok(await send(30));
+});
+
+test('afstemningen husker tallene fra dengang, der blev talt', async () => {
+  await call(U.Kasper, 'save_box_count', { p_amount: 500 });
+  const s1 = (await call(U.Kasper, 'app_state')).settings;
+  const sum = async (w) => (await q(`select coalesce(sum(amount), 0)::int s from bk.payments where ${w}`))[0].s;
+  assert.equal(s1.box_count_confirmed, await sum(`status = 'confirmed' and method = 'mobilepay'`));
+  assert.equal(s1.box_count_reported, await sum(`status = 'reported'`));
+  await call(U.Viggo, 'report_payment', { p_amount: 15, p_note: '' });
+  const s2 = (await call(U.Kasper, 'app_state')).settings;
+  assert.equal(s2.box_count_reported, s1.box_count_reported, 'nye betalinger ændrer ikke en gammel afstemning');
+  assert.equal((await call(U.Ulla, 'app_state')).settings.box_count_confirmed, null, 'kun kassereren ser tallene');
+});

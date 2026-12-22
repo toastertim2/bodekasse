@@ -6,6 +6,11 @@ set -e
 cd "$(dirname "$0")/.."
 chmod -R a+rX . 2>/dev/null || true
 run() { su postgres -c "psql -q -v ON_ERROR_STOP=1 -d bktest -f $1" 2>&1 | grep -v NOTICE || true; }
+# Test-serveren slipper sine forbindelser lidt efter den sidste test. Vent på det, så databasen kan genskabes.
+for _ in $(seq 30); do
+  [ "$(su postgres -c "psql -At -c \"select count(*) from pg_stat_activity where datname = 'bktest'\"")" = 0 ] && break
+  sleep 0.5
+done
 su postgres -c "psql -q -c 'drop database if exists bktest' -c 'create database bktest'" 2>&1 | grep -v NOTICE || true
 run test/scaffold.sql
 run supabase/migrations/001_bodekasse.sql
@@ -40,3 +45,5 @@ run supabase/migrations/020_ikon_indsigelse.sql
 run supabase/migrations/021_indsigelse_pause.sql
 run supabase/migrations/022_fortryd_kasse_ugens_streak.sql
 run supabase/migrations/022b_rettigheder.sql
+run supabase/migrations/023_saesonpause_kasse.sql
+run supabase/migrations/023b_rettigheder.sql
