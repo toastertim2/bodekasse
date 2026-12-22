@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.14.3';
+const VERSION = '1.15.0';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -46,6 +46,13 @@ const nm = (id) => (P.get(id) || {}).name || 'Ukendt';
 const areaName = (id) => (A.get(String(id)) || {}).name || '';
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const lc = (s) => String(s || '').toLocaleLowerCase('da');
+/* Beløb, som folk skriver dem: "50", "50,00", "50,-", "1.000" og "1.000,00 kr.". Kun hele kroner, ellers NaN. */
+function amountOf(v) {
+  const t = String(v ?? '').toLowerCase().replace(/kr\.?$/, '').replace(/\s/g, '').replace(/kr\.?$/, '');
+  const m = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:[.,](?:0{1,2}|-))?$/.exec(t);
+  return m ? Number(m[1].replace(/\./g, '')) : NaN;
+}
+const amountHint = (v, empty) => String(v ?? '').trim() ? 'Skriv beløbet i hele kroner, fx 50 eller 1.000.' : empty;
 function randomCode(groups, len, alphabet) {
   const a = new Uint32Array(groups * len); crypto.getRandomValues(a);
   const out = [];
@@ -138,7 +145,12 @@ async function load(opts = {}) {
     if (reloadQueued) { reloadQueued = false; load(); }
   }
 }
-const busyUI = () => !sheetEl.hidden || (document.activeElement && appEl.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+const busyUI = () => !sheetEl.hidden || (document.activeElement && appEl.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) || unsaved();
+/* Er der rettet noget i en formular på siden, som ikke er gemt? (Giv bøde husker selv, hvad man har valgt.) */
+const unsaved = () => S && $$('form[data-form]:not([data-form=give]) :is(input, select, textarea)', appEl).some(el =>
+  el.type === 'checkbox' ? el.checked !== el.defaultChecked
+    : el.tagName === 'SELECT' ? [...el.options].some(o => o.selected !== o.defaultSelected) && !(el.selectedIndex === 0 && ![...el.options].some(o => o.defaultSelected))
+      : el.value !== el.defaultValue);
 
 /* ---------- Udledte tal ---------- */
 const me = () => S.me;
@@ -239,14 +251,49 @@ function render() {
   if (!S) { appEl.innerHTML = `<div class="boot">${LOGO}<p class="boot-title">${APP_NAME}</p><p class="boot-sub">Henter&nbsp;…</p></div>`; return; }
   if (ui.tab === 'styring' && !hasRoles()) ui.tab = 'hjem';
   const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewPeople, styring: viewAdmin };
+  const restore = keepView();
   appEl.innerHTML = header() + `<main class="main" id="main">${views[ui.tab]()}</main>` + tabbar();
+  restore();
   fixRows();
+  fitNumbers(appEl);
   if (ui.openFine) {   // åbnet fra en notifikation: vis bøden
     const id = ui.openFine; ui.openFine = null;
     history.replaceState(null, '', '#boeder');
     setTimeout(() => { const f = findFine(id); if (f) sheetFine(f); }, 0);
   }
 }
+/* Når den samme side tegnes igen (fx fordi appen henter nyt i baggrunden), beholdes det, man har
+   skrevet i søgefelterne, og hvor langt man har rullet i listerne. */
+let shownView = '';
+function keepView() {
+  const view = `${ui.tab}-${ui.sub}`, same = view === shownView;
+  shownView = view;
+  if (!same) return () => {};
+  const found = $$('input[data-filter]', appEl).filter(i => i.value).map(i => [i.dataset.filter, i.value]);
+  const lists = $$('.scroll-box[id]', appEl).filter(b => b.scrollTop).map(b => [b.id, b.scrollTop]);
+  const y = window.scrollY;
+  return () => {
+    for (const [sel, v] of found) { const i = $(`input[data-filter="${sel}"]`, appEl); if (i) { i.value = v; filterRows(i); } }
+    for (const [id, top] of lists) { const b = document.getElementById(id); if (b) b.scrollTop = top; }
+    if (window.scrollY !== y) window.scrollTo(0, y);
+  };
+}
+/* Søgefelter over en liste: vis kun de rækker, der passer. */
+function filterRows(el) {
+  const q = lc(el.value).trim(), box = $(el.dataset.filter);
+  if (box) $$('[data-s]', box).forEach(r => { r.hidden = !!q && !r.dataset.s.includes(q); });
+  const rec = el.dataset.filter === '#give-types' && $('#give-recent'); if (rec) rec.hidden = !!q;
+}
+/* Store beløb gøres mindre, til de passer i feltet (ens i hele rækken). */
+function fitNumbers(root) {
+  $$('.stats', root).forEach(row => {
+    const bs = $$('.stat b', row);
+    bs.forEach(b => { b.style.fontSize = ''; });
+    const over = Math.max(1, ...bs.map(b => b.clientWidth ? b.scrollWidth / b.clientWidth : 1));
+    if (over > 1) { const px = Math.max(11, Math.floor(parseFloat(getComputedStyle(bs[0]).fontSize) / over * 2) / 2); bs.forEach(b => { b.style.fontSize = px + 'px'; }); }
+  });
+}
+window.addEventListener('resize', () => { fitNumbers(appEl); fitNumbers(sheetEl); });
 /* Rækker med knapper (filtre og Styring-menuen): på telefonen swiper man sidelæns.
    Rækken husker, hvor langt man har swipet, den valgte knap holdes synlig,
    og en blød kant viser, når der er flere knapper til siden. */
@@ -432,6 +479,7 @@ function viewHome() {
     ${todos.join('')}<p class="todo-foot">Det samme tal står på app-ikonet. Det forsvinder, når tingene er klaret.</p></section>` : '';
   const tips = [];
   if (me().is_admin) {
+    if (S.settings.season_paused) tips.push(`<div class="tip"><h3>Sæsonpausen er slået til</h3><p class="small">Der kommer ingen automatiske bøder eller påmindelser, før du starter sæsonen.</p><a class="linkbtn" href="#styring-indstillinger">Gå til Indstillinger ›</a></div>`);
     if (!S.settings.box) tips.push(`<div class="tip warn"><h3>Mangler: MobilePay Box</h3><p>Skriv nummeret på jeres box, så kollegerne kan betale.</p><a class="linkbtn" href="#styring-indstillinger">Gå til indstillinger ›</a></div>`);
     const council = activePeople().filter(x => x.is_council || x.is_admin).length;
     if (council < 2) tips.push(`<div class="tip warn"><h3>Vælg bøderådet</h3><p>Ingen kan godkende bøder til sig selv, så vælg mindst 2 personer til bøderådet.</p><a class="linkbtn" href="#styring-brugere">Gå til Invitér og roller ›</a></div>`);
@@ -466,7 +514,7 @@ function fold(key, title, meta, body) {
 /* Påmindelse dagen før d. 1., når man skylder og bøden for sen betaling er slået til. */
 function lateReminder() {
   const s = S.settings;
-  if (!s.late_fee_enabled || !S.today) return '';
+  if (!s.late_fee_enabled || s.season_paused || !S.today) return '';
   const d = dateOnly(S.today); d.setDate(d.getDate() + 1);
   if (d.getDate() !== 1) return '';
   const open = myOpen();
@@ -647,13 +695,13 @@ function recentTypes(types) {
     <span class="grow"><span class="t">${esc(t.title)}</span></span><span class="r num">${kr(t.amount)}</span></button>`).join('')}</div><p class="mini-h">Alle bøder</p></div>`;
 }
 function newDraft() {
-  return { to: null, more: [], type: null, qty: 1, custom: false, amount: '', reason: '', date: S ? S.today : localISO(), approve: true };
+  return { to: null, more: [], type: null, qty: 1, custom: false, amount: '', reason: '', date: '', approve: true };   // date '' = i dag
 }
 const listNames = (a) => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' og ' + a[a.length - 1];
 function draftAmount() {
   const g = ui.give, t = S.fine_types.find(x => x.id === g.type);
   if (!t) return 0;
-  if (g.custom) return parseInt(g.amount, 10) || 0;
+  if (g.custom) return amountOf(g.amount) || 0;
   return t.amount * (parseInt(g.qty, 10) || 0);
 }
 function viewGive() {
@@ -703,7 +751,7 @@ function viewGive() {
     </div>
     <div class="step"><div class="step-h"><b>4</b><h2>Hvad skete der? <span class="muted small">(valgfrit)</span></h2></div>
       <label class="field"><textarea class="inp" name="reason" maxlength="500" placeholder="Skriv evt. kort, hvad der skete" data-draft="reason" aria-label="Begrundelse (valgfri)">${esc(g.reason)}</textarea></label>
-      <label class="field"><span>Hvornår?</span><input class="inp" type="date" name="date" value="${esc(g.date)}" max="${esc(S.today)}" data-draft="date"></label>
+      <label class="field"><span>Hvornår?</span><input class="inp" type="date" name="date" value="${esc(g.date || S.today)}" max="${esc(S.today)}" data-draft="date"></label>
     </div>
     <div class="total"><span>${more.length ? `I alt pr. person <span class="small muted">(× ${more.length + 1})</span>` : 'I alt'}</span><b id="give-total">${kr(total)}</b></div>
     ${showApprove ? `<label class="check"><input type="checkbox" name="approve" ${g.approve ? 'checked' : ''} data-draft="approve"><span><b>Godkend med det samme</b><br><span class="small muted">${person && person.id === me().id ? 'Du sidder i bøderådet og må godkende din egen bøde.' : `Du sidder i bøderådet. Slå fra, hvis en anden skal se på ${more.length ? 'dem' : 'den'} først.`}</span></span></label>` : ''}
@@ -720,10 +768,11 @@ async function submitGive() {
   if (!person) return show('Vælg hvem der skal have bøden.');
   if (!type) return show('Vælg en bøde fra listen.');
   if (!g.custom && (!qty || qty < 1 || qty > 999)) return show('Antal skal være mellem 1 og 999.');
+  if (g.custom && Number.isNaN(amountOf(g.amount))) return show(amountHint(g.amount, 'Skriv et beløb.'));
   if (!amount || amount < 1 || amount > 10000) return show('Beløbet skal være mellem 1 og 10.000 kr.');
   const approve = !!(me().can_council && g.approve);
   const to = [person.id, ...(g.more || []).filter(id => P.get(id) && id !== person.id)];
-  const base = { p_type: type.id, p_quantity: qty, p_amount: amount, p_reason: String(g.reason).trim(), p_date: g.date || S.today, p_approve_now: approve };
+  const base = { p_type: type.id, p_quantity: qty, p_amount: amount, p_reason: String(g.reason).trim(), p_date: g.date || null, p_approve_now: approve };
   const res = to.length === 1 ? [await api('propose_fine', { p_recipient: person.id, ...base })] : await api('propose_fines', { p_recipients: to, ...base });
   ui.giveDone = { name: listNames(to.map(id => P.get(id).name)), title: type.title, amount, approved: approve, n: to.length,
     ids: (Array.isArray(res) ? res : [res]).flat().map(Number).filter(Boolean), at: Date.now(), draft: { ...g } };
@@ -1054,20 +1103,28 @@ function boxNumbers() {
   const cash = sum(x => x.status === 'confirmed' && x.method !== 'mobilepay');
   return { confirmed, reported, cash, expected: confirmed + reported };
 }
+/* Resultatet af den seneste afstemning. Det regnes ud fra tallene, som de var, da der blev talt,
+   så betalinger, der kommer til bagefter, ikke ligner penge, der mangler. */
+function boxVerdict(b) {
+  const s = S.settings, c = s.box_count_amount, conf = s.box_count_confirmed, rep = s.box_count_reported;
+  if (!s.box_count_at) return '';
+  const head = `<p class="small muted">Sidst afstemt ${esc(fmtWhen(s.box_count_at))} af ${esc(nm(s.box_count_by))}: ${kr(c)}</p>`;
+  if (conf == null || rep == null) return head;   // talt før v1.15, hvor tallene ikke blev gemt
+  const changed = b.confirmed !== conf || b.reported !== rep, diff = c - conf - rep;
+  const n = S.payments.filter(x => x.status === 'reported').length;
+  const fits = changed ? 'stemte' : 'stemmer';
+  let v;
+  if (rep && !diff) v = `<p class="box-ok">✓ Kassen ${fits} med alle de meldte betalinger.</p>${!changed && n ? `<button class="btn ok block" data-act="confirm-all">Godkend alle ${n} (${kr(b.reported)})</button>` : ''}`;
+  else if (c === conf) v = `<p class="box-ok">✓ Kassen ${fits} med de bekræftede betalinger.${rep ? ` De ${kr(rep)}, der var meldt, var ikke kommet endnu.` : ''}</p>`;
+  else v = `<p class="box-off">Forskel: der ${diff > 0 ? `var ${kr(diff)} mere` : `manglede ${kr(-diff)}`} i boksen, end appen regnede med${rep ? ' (med de meldte betalinger)' : ''}.</p>`;
+  return head + v + (changed && b.expected !== c ? '<p class="small muted">Der er kommet ændringer siden. Afstem igen for at tjekke de nye tal.</p>' : '');
+}
 function boxCheck() {
-  const s = S.settings, b = boxNumbers(), n = S.payments.filter(x => x.status === 'reported').length;
-  let verdict = '';
-  if (s.box_count_at) {
-    const c = s.box_count_amount, diff = c - b.expected;
-    if (n && c === b.expected) verdict = `<p class="box-ok">✓ Kassen stemmer med alle de meldte betalinger.</p><button class="btn ok block" data-act="confirm-all">Godkend alle ${n} (${kr(b.reported)})</button>`;
-    else if (c === b.confirmed) verdict = `<p class="box-ok">✓ Kassen stemmer med de bekræftede betalinger.${n ? ` De ${kr(b.reported)}, der er meldt, er ikke kommet endnu.` : ''}</p>`;
-    else verdict = `<p class="box-off">Forskel: ${diff > 0 ? 'der er ' + kr(diff) + ' mere' : 'der mangler ' + kr(-diff)} i boksen, end appen regner med${n ? ' (med de meldte betalinger)' : ''}.</p>`;
-    verdict = `<p class="small muted">Sidst afstemt ${esc(fmtWhen(s.box_count_at))} af ${esc(nm(s.box_count_by))}: ${kr(c)}</p>${verdict}`;
-  }
+  const b = boxNumbers();
   return `<section class="sec" id="box-check"><div class="sec-h"><h2>Afstem kassen</h2></div>
     <div class="facts"><div class="fact"><span>Bekræftet via MobilePay</span><b>${kr(b.confirmed)}</b></div><div class="fact"><span>Meldt, ikke bekræftet</span><b>${kr(b.reported)}</b></div><div class="fact"><span>Kontant og andet</span><b>${kr(b.cash)}</b></div></div>
     <form data-form="box-count" class="box-form" novalidate><label class="field"><span>Hvad står der i MobilePay Box?</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" placeholder="Fx ${esc(b.expected)}"></label>
-      <p class="err" hidden></p><button class="btn primary" type="submit">Afstem</button></form>${verdict}</section>`;
+      <p class="err" hidden></p><button class="btn primary" type="submit">Afstem</button></form>${boxVerdict(b)}</section>`;
 }
 function sheetConfirmAll() {
   const w = S.payments.filter(x => x.status === 'reported'), b = boxNumbers();
@@ -1105,6 +1162,7 @@ const typeRow = (t) => `<button class="row" data-act="edit-type" data-id="${esc(
 function viewSettings() {
   const s = S.settings, areas = S.areas || [];
   return `<h1 class="page-title">Indstillinger</h1>
+    ${seasonSection()}
     <form data-form="settings" novalidate>
       <section class="sec"><div class="sec-h"><h2>MobilePay</h2></div>
         <label class="field"><span>Box-nummer</span><input class="inp" name="box" value="${esc(s.box)}" autocapitalize="characters" placeholder="Fx 6395FF"><small>4 cifre og 2 bogstaver. Står i MobilePay under jeres box.</small></label>
@@ -1227,6 +1285,23 @@ async function snoozeExport(days) {
   toast(`Påmindelsen er udskudt til ${fmtDate(localISO(new Date(t)))}`);
   render();
 }
+/* Sæsonpause: uden for sæsonen giver appen ingen bøder og sender ingen beskeder af sig selv. */
+function seasonSection() {
+  const off = S.settings.season_paused;
+  return `<section class="sec" id="season"><div class="sec-h"><h2>Sæson</h2></div>
+    <div class="tip${off ? ' warn' : ''}"><h3>${off ? 'Sæsonpausen er slået til' : 'Sæsonen er i gang'}</h3>
+      <p class="small">${off ? 'Der kommer ingen automatiske bøder, påmindelser, opgørelser eller backup-beskeder. Man kan stadig give bøder og betale.'
+        : 'Slå pausen til uden for sæsonen. Så stopper de automatiske bøder, påmindelser, opgørelser og backup-beskeder, til du starter sæsonen igen.'}</p>
+      <button type="button" class="btn ${off ? 'primary' : 'ghost'} sm" style="margin-top:10px" data-act="season" data-v="${off ? 0 : 1}">${off ? 'Start sæsonen' : 'Slå sæsonpause til'}</button></div></section>`;
+}
+/* Første gang de automatiske bøder kan komme, hvis sæsonen starter i dag. */
+function firstFees() {
+  const s = S.settings, d = dateOnly(S.today), y = d.getFullYear(), m = d.getMonth(), day = (x) => `1. ${MONTHS[x.getMonth()]}`;
+  const out = [];
+  if (s.late_fee_enabled) out.push(`bøden for sen betaling den ${day(new Date(y, m + 1, 1))}`);
+  if (s.artig_enabled) out.push(`Artigbøden den ${day(new Date(y, m + (d.getDate() === 1 ? 1 : 2), 1))}`);
+  return out.length ? `Første gang kommer ${listNames(out)}.` : 'De automatiske bøder er slået fra længere nede på siden.';
+}
 /* Automatiske bøder den 1. i måneden: sen betaling og Artigbøden. */
 function autoFineSection(o) {
   const types = S.fine_types.filter(t => t.active || String(t.id) === String(o.typeId));
@@ -1240,7 +1315,8 @@ function autoFineSection(o) {
       <button class="btn primary block" type="submit">Gem</button>
     </form>
     ${o.runs.length ? `<div class="rows" style="margin-top:12px">${o.runs.slice(0, 6).map(r => `<div class="row" style="cursor:default"><span class="grow"><span class="t">${esc(o.runLabel(monthName(r.month)))}</span><span class="s">${r.fined ? `${plural(r.fined, 'bøde', 'bøder')} · ${kr(r.total)}` : esc(o.none)} · ${r.by_id ? `startet af ${esc(nm(r.by_id))}` : 'automatisk'} ${esc(fmtWhen(r.at))}</span></span></div>`).join('')}</div>` : ''}
-    ${o.enabled && !doneNow ? `<p class="small muted" style="margin-top:12px">${esc(o.notYet(monthName(o.month)))} Hvis den automatiske kørsel er gået tabt, kan du give den nu.</p>
+    ${o.enabled && S.settings.season_paused ? '<p class="small muted" style="margin-top:12px">Sat på pause, til du starter sæsonen.</p>' : ''}
+    ${o.enabled && !doneNow && !o.skip && !S.settings.season_paused ? `<p class="small muted" style="margin-top:12px">${esc(o.notYet(monthName(o.month)))} Hvis den automatiske kørsel er gået tabt, kan du give den nu.</p>
       <button class="btn ghost sm" data-act="${o.act}">${esc(o.runNow)}</button>` : ''}
   </section>`;
 }
@@ -1263,9 +1339,9 @@ function artigSection() {
   return autoFineSection({
     title: 'Artigbøde', form: 'artig', act: 'run-artig',
     enabled: s.artig_enabled, typeId: s.artig_type_id, runs: S.artig_runs || [],
-    month: last,
+    month: last, skip: !!s.season_start && s.season_start > last,   // sæsonen var ikke i gang hele måneden
     label: 'Giv automatisk Artigbøde den 1. i måneden',
-    help: 'Alle, der ikke fik nogen bøde af en kollega i måneden før, får bøden. Afviste og annullerede bøder tæller ikke, og det gør automatiske bøder heller ikke. Man skal have været oprettet, før måneden sluttede. Den gives lige efter bøden for sen betaling.',
+    help: 'Alle, der ikke fik nogen bøde af en kollega i måneden før, får bøden. Afviste og annullerede bøder tæller ikke, og det gør automatiske bøder heller ikke. Det gælder kun hele måneder: Man skal have været oprettet før den 1., og sæsonen skal have været i gang fra den 1. Den gives lige efter bøden for sen betaling.',
     runLabel: (m) => `For ${m}`, none: 'Ingen skulle have den',
     notYet: (m) => `Ikke givet endnu for ${m}.`, runNow: 'Giv Artigbøden nu'
   });
@@ -1514,16 +1590,19 @@ function avatarSection() {
 let lastFocus = null;
 function openSheet(kind, title, body) {
   if (!sheetEl.contains(document.activeElement)) lastFocus = document.activeElement;
+  if (ui.sheetKind === 'paid') store.set('mobilepay', '');   // svaret: spørg ikke igen
   ui.sheetKind = kind;
   sheetEl.innerHTML = `<div class="sheet-bg" data-act="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2><button class="x" data-act="close-sheet" aria-label="Luk">×</button></div><div class="sheet-body">${body}</div></div>`;
   sheetEl.hidden = false;
   document.body.classList.add('noscroll');
+  fitNumbers(sheetEl);
   const first = $('.sheet-body input:not([type=hidden]), .sheet-body textarea, .sheet-body select', sheetEl);
   if (first && !first.readOnly && window.matchMedia('(pointer:fine)').matches) first.focus(); else $('.x', sheetEl).focus();
 }
 function closeSheet(silent) {
   if (sheetEl.hidden) return;
+  if (ui.sheetKind === 'paid') store.set('mobilepay', '');
   sheetEl.hidden = true; sheetEl.innerHTML = ''; ui.sheetKind = '';
   document.body.classList.remove('noscroll');
   if (!silent && dirty) render();
@@ -1547,12 +1626,23 @@ function sheetPay(f) {
       <p class="small muted">Pengene bliver sat på dine ældste bøder først.</p></div>` : '';
   openSheet('pay', title, `${more}
     <div class="paybox"><p>MobilePay Box</p>${s.box ? `<p class="boxnr">${esc(s.box)}</p>` : ''}
-      <div class="btn-row" style="justify-content:center">${s.link && /^https:\/\//.test(s.link) ? `<a class="btn dark" href="${esc(s.link)}" target="_blank" rel="noopener">Åbn MobilePay</a>` : ''}${s.box ? `<button class="btn ghost" data-act="copy" data-text="${esc(s.box)}">Kopiér nummer</button>` : ''}</div></div>
+      <div class="btn-row" style="justify-content:center">${s.link && /^https:\/\//.test(s.link) ? `<a class="btn dark" href="${esc(s.link)}" target="_blank" rel="noopener" data-act="open-mobilepay">Åbn MobilePay</a>` : ''}${s.box ? `<button class="btn ghost" data-act="copy" data-text="${esc(s.box)}">Kopiér nummer</button>` : ''}</div></div>
     <ol class="steps"><li>${s.link ? 'Tryk "Åbn MobilePay", eller åbn' : 'Åbn'} MobilePay, vælg <b>Box</b> og søg efter <b>${esc(s.box || 'boxen')}</b>.</li>
       <li>Betal <b id="pay-amt">${kr(amount)}</b> og skriv <b id="pay-msg">${esc(msgText)}</b> i beskeden.</li>
       <li>Kom tilbage hertil og tryk "Jeg har betalt". Kassereren bekræfter, når pengene er kommet.</li></ol>
     <form data-form="report-pay" novalidate><label class="field"><span>Beløb du har betalt</span><input class="inp" name="amount" inputmode="numeric" pattern="[0-9]*" value="${amount || ''}"></label>
       <p class="err" hidden></p><button class="btn primary block" type="submit">Jeg har betalt</button></form>`);
+}
+/* Når man trykker "Åbn MobilePay", husker telefonen beløbet. Kommer man tilbage inden for en halv time,
+   spørger appen, om man har betalt, så man ikke glemmer at melde det. */
+function askPaid() {
+  if (!session || !S || document.visibilityState !== 'visible' || (!sheetEl.hidden && ui.sheetKind !== 'pay')) return;
+  let x = null; try { x = JSON.parse(store.get('mobilepay') || 'null'); } catch (_) { /* ignorér */ }
+  if (!x || Date.now() - x.at < 2000) return;
+  if (x.user !== me().id || Date.now() - x.at > 30 * 60000) return store.set('mobilepay', '');
+  openSheet('paid', `Har du betalt ${kr(x.amount)}?`, `<p class="lead">Så får kassereren besked og bekræfter, når pengene er kommet.</p>
+    <p class="err" hidden></p><button class="btn primary block" data-act="paid-yes" data-v="${esc(x.amount)}">Ja, jeg har betalt</button>
+    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">Nej, ikke endnu</button><button class="btn ghost" data-act="pay">Et andet beløb</button></div>`);
 }
 function sheetDecide(f, ok) {
   const std = f.base_amount * f.quantity, own = f.recipient_id === me().id;
@@ -1893,6 +1983,17 @@ async function busy(btn, fn) {
   } finally { if (btn && document.contains(btn)) { btn.disabled = false; btn.innerHTML = old; } }
 }
 async function after(msg) { closeSheet(true); toast(msg); await load(); }
+async function reportPaid(a) {
+  await api('report_payment', { p_amount: a, p_note: '' });
+  store.set('mobilepay', '');
+  await after('Tak! Kassereren bekræfter, når pengene er kommet');
+}
+/* Beløbet er rettet efter advarslen om, at det er mere, end man skylder: start forfra. */
+function unsure(form) {
+  if (!form || !form.dataset.sure) return;
+  delete form.dataset.sure;
+  $('button[type=submit]', form).textContent = 'Jeg har betalt'; $('.err', form).hidden = true;
+}
 const findFine = (id) => S.fines.find(f => String(f.id) === String(id));
 const findPay = (id) => S.payments.find(x => String(x.id) === String(id));
 const intOf = (v) => { const n = parseInt(String(v || '').replace(/\D/g, ''), 10); return Number.isFinite(n) ? n : NaN; };
@@ -1903,7 +2004,7 @@ document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;
-  if (el.tagName === 'A' && !['filter-link'].includes(act)) ev.preventDefault();
+  if (el.tagName === 'A' && !['filter-link', 'open-mobilepay'].includes(act)) ev.preventDefault();
   switch (act) {
     case 'close-sheet': return closeSheet();
     case 'retry': S = null; render(); return load();
@@ -1922,9 +2023,15 @@ document.addEventListener('click', (ev) => {
     case 'ios-guide': store.set('tip-ios', ''); ui.iosGuideHidden = false; if (ui.sheetKind) closeSheet(); return showIosGuide();
     case 'ios-guide-close': store.set('tip-ios', 'luk'); ui.iosGuideHidden = true; return showIosGuide();
     case 'pay': return sheetPay();
+    case 'open-mobilepay': {
+      const a = amountOf(($('.sheet input[name=amount]') || {}).value);
+      if (a > 0) store.set('mobilepay', JSON.stringify({ user: me().id, amount: a, at: Date.now() }));
+      return;
+    }
+    case 'paid-yes': return busy(el, () => reportPaid(Number(el.dataset.v)));
     case 'pay-amt': {
       const v = Number(el.dataset.v), inp = $('.sheet input[name=amount]'), t = $('#pay-amt'), m = $('#pay-msg');
-      if (inp) inp.value = v; if (t) t.textContent = kr(v); if (m) m.textContent = el.dataset.msg;
+      if (inp) { inp.value = v; unsure(inp.form); } if (t) t.textContent = kr(v); if (m) m.textContent = el.dataset.msg;
       el.parentElement.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-checked', b === el); });
       return;
     }
@@ -2012,6 +2119,13 @@ document.addEventListener('click', (ev) => {
     case 'area-delete': return busy(el, async () => { await api('admin_delete_area', { p_id: Number(id) }); await after('Området er slettet'); });
     case 'export': return exportCsv(el.dataset.k);
     case 'export-snooze': return busy(el, () => snoozeExport(Number(el.dataset.d)).catch(e => toast(e.message, 'err')));
+    case 'season': {
+      const pause = el.dataset.v === '1';
+      if (!el.dataset.confirmed) return pause
+        ? sheetConfirm('Slå sæsonpause til?', 'Der kommer ingen automatiske bøder, påmindelser, opgørelser eller backup-beskeder, før du starter sæsonen igen. Alt andet virker som normalt.', 'season', '', '1', 'Slå pause til')
+        : sheetConfirm('Start sæsonen?', firstFees(), 'season', '', '0', 'Start sæsonen');
+      return busy(el, async () => { await api('admin_set_season', { p_paused: pause }); await after(pause ? 'Sæsonpausen er slået til' : 'Sæsonen er startet'); });
+    }
     case 'run-late-fee': if (!el.dataset.confirmed) return sheetConfirm('Giv bøden for sen betaling nu?', 'Alle, der skylder penge lige nu, får bøden. Det sker kun én gang pr. måned.', 'run-late-fee', '', '', 'Giv bøden');
       return busy(el, async () => { const n = await api('admin_run_late_fees'); await after(n ? `${plural(n, 'bøde', 'bøder')} givet` : 'Ingen skyldte penge'); });
     case 'run-artig': if (!el.dataset.confirmed) return sheetConfirm('Giv Artigbøden nu?', 'Alle, der ikke fik nogen bøde af en kollega i sidste måned, får Artigbøden. Det sker kun én gang pr. måned.', 'run-artig', '', '', 'Giv bøden');
@@ -2031,17 +2145,13 @@ document.addEventListener('input', (ev) => {
     return;
   }
   if (el.dataset.mention !== undefined) { mentionSuggest(el); return; }
+  if (el.name === 'amount' && el.form && el.form.dataset.form === 'report-pay') return unsure(el.form);
   if (el.dataset.editQty !== undefined) {
-    const n = intOf(el.value), a = el.form && el.form.elements.amount;
+    const n = amountOf(el.value), a = el.form && el.form.elements.amount;
     if (a && n > 0) a.value = n * Number(el.dataset.base);
     return;
   }
-  if (el.dataset.filter) {
-    const q = lc(el.value).trim(), box = $(el.dataset.filter);
-    if (box) $$('[data-s]', box).forEach(r => { r.hidden = !!q && !r.dataset.s.includes(q); });
-    const rec = el.dataset.filter === '#give-types' && $('#give-recent'); if (rec) rec.hidden = !!q;
-    return;
-  }
+  if (el.dataset.filter) return filterRows(el);
   if (el.dataset.draft && ui.give) {
     const k = el.dataset.draft;
     ui.give[k] = el.type === 'checkbox' ? el.checked : el.value;
@@ -2090,10 +2200,15 @@ document.addEventListener('submit', (ev) => {
     case 'login': return busy(btn, () => doLogin(form));
     case 'signup': return busy(btn, () => doSignup(form, btn));
     case 'give': return busy(btn, async () => { try { await submitGive(); } catch (e) { const er = $('#give-err'); if (er && !e.auth) { er.textContent = e.message; er.hidden = false; } else throw e; } });
-    case 'report-pay': { const a = intOf(d.amount); if (!(a > 0)) return fail('Skriv beløbet.');
-      return busy(btn, async () => { await api('report_payment', { p_amount: a, p_note: '' }); await after('Tak! Kassereren bekræfter, når pengene er kommet'); }); }
-    case 'decide': { const ok = form.dataset.ok === '1', a = ok ? intOf(d.amount) : null;
-      if (ok && !(a > 0)) return fail('Skriv et beløb.');
+    case 'report-pay': { const a = amountOf(d.amount), open = myOpen();
+      if (!(a > 0)) return fail(amountHint(d.amount, 'Skriv beløbet.'));
+      if (a > open && form.dataset.sure !== String(a)) {   // mere end man skylder: spørg én gang
+        form.dataset.sure = a; btn.textContent = `Ja, jeg har betalt ${kr(a)}`;
+        return fail(`${open ? `Du skylder ${kr(open)}` : 'Du skylder ikke noget lige nu'}, men er ved at melde ${kr(a)} Er det rigtigt?`);
+      }
+      return busy(btn, () => reportPaid(a)); }
+    case 'decide': { const ok = form.dataset.ok === '1', a = ok ? amountOf(d.amount) : null;
+      if (ok && !(a > 0)) return fail(amountHint(d.amount, 'Skriv et beløb.'));
       if (!ok && String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor bøden afvises.');
       return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' }); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
     case 'object': if (String(d.reason || '').trim().length < 3) return fail('Skriv, hvorfor du mener, bøden er forkert.');
@@ -2101,23 +2216,23 @@ document.addEventListener('submit', (ev) => {
     case 'judge': { const ok = form.dataset.ok === '1';
       if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
       return busy(btn, async () => { await api('decide_objection', { p_id: Number(id), p_accept: ok, p_note: d.note }); await after(ok ? 'Medhold givet. Bøden er slettet' : 'Indsigelsen er afvist. Bøden er fordoblet'); }); }
-    case 'edit-fine': { const n = intOf(d.qty), a = intOf(d.amount);
+    case 'edit-fine': { const n = amountOf(d.qty), a = amountOf(d.amount);
       if (!(n >= 1 && n <= 999)) return fail('Antal skal være mellem 1 og 999.');
       if (!(a >= 1 && a <= 10000)) return fail('Beløbet skal være mellem 1 og 10.000 kr.');
       return busy(btn, async () => { await api('edit_fine', { p_id: Number(id), p_quantity: n, p_amount: a, p_reason: String(d.reason || '').trim(), p_date: d.date || null }); await after('Bøden er rettet'); }); }
-    case 'box-count': { const a = intOf(d.amount);
-      if (!(a >= 0) || String(d.amount || '').trim() === '') return fail('Skriv beløbet, der står i MobilePay Box.');
+    case 'box-count': { const a = amountOf(d.amount);
+      if (!(a >= 0)) return fail(amountHint(d.amount, 'Skriv beløbet, der står i MobilePay Box.'));
       return busy(btn, async () => { await api('save_box_count', { p_amount: a }); await load(); toast('Kassen er afstemt'); }); }
     case 'comment': if (!String(d.body || '').trim()) return fail('Skriv en kommentar først.');
       return busy(btn, async () => { await api('add_comment', { p_fine: Number(id), p_body: d.body }); await refreshFine(id, 'end'); });
     case 'annul': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
       return busy(btn, async () => { await api('annul_fine', { p_id: Number(id), p_note: d.note }); const ff = S.fines.find(x => String(x.id) === String(id)); await after(ff && ff.proposer_id === me().id ? 'Bøden er annulleret' : 'Bøden er slettet'); });
-    case 'handle-pay': { const ok = !btn || btn.dataset.ok !== '0', a = intOf(d.amount);
-      if (ok && !(a > 0)) return fail('Skriv beløbet.');
+    case 'handle-pay': { const ok = !btn || btn.dataset.ok !== '0', a = amountOf(d.amount);
+      if (ok && !(a > 0)) return fail(amountHint(d.amount, 'Skriv beløbet.'));
       return busy(btn, async () => { await api('handle_payment', { p_id: Number(id), p_confirm: ok, p_amount: ok ? a : null, p_note: d.note || '' }); await after(ok ? 'Betalingen er bekræftet' : 'Markeret som ikke modtaget'); }); }
-    case 'register-pay': { const a = intOf(d.amount);
+    case 'register-pay': { const a = amountOf(d.amount);
       if (!d.user) return fail('Vælg hvem der har betalt.');
-      if (!(a > 0)) return fail('Skriv beløbet.');
+      if (!(a > 0)) return fail(amountHint(d.amount, 'Skriv beløbet.'));
       return busy(btn, async () => { await api('register_payment', { p_user: d.user, p_amount: a, p_method: d.method || 'kontant', p_note: d.note || '' }); await after('Betalingen er registreret'); }); }
     case 'cancel-pay': if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
       return busy(btn, async () => { await api('cancel_payment', { p_id: Number(id), p_note: d.note }); await after('Betalingen er fortrudt'); });
@@ -2144,9 +2259,9 @@ document.addEventListener('submit', (ev) => {
         <div class="btn-row"><button class="btn dark" data-act="copy" data-text="${esc(d.pw)}">Kopiér kode</button><button class="btn ghost" data-act="close-sheet">Færdig</button></div>`);
       load({ quiet: true });
     });
-    case 'type': { const a = intOf(d.amount);
+    case 'type': { const a = amountOf(d.amount);
       if (String(d.title || '').trim().length < 2) return fail('Skriv et navn.');
-      if (!(a > 0)) return fail('Skriv et beløb.');
+      if (!(a > 0)) return fail(amountHint(d.amount, 'Skriv et beløb.'));
       return busy(btn, async () => {
         const t = id ? S.fine_types.find(x => String(x.id) === String(id)) : null;
         await api('admin_save_fine_type', { p_id: id ? Number(id) : null, p_title: d.title, p_description: d.description || '', p_amount: a, p_active: t ? t.active : true, p_sort: intOf(d.sort) || 100 });
@@ -2180,6 +2295,7 @@ document.addEventListener('submit', (ev) => {
 
 /* ---------- Opdatering i baggrunden ---------- */
 document.addEventListener('visibilitychange', () => {
+  askPaid();
   if (document.visibilityState === 'visible' && session && S && Date.now() - lastLoad > 15000) load({ quiet: true });
 });
 setInterval(() => { if (document.visibilityState === 'visible' && session && S && Date.now() - lastLoad > 60000) load({ quiet: true }); }, 15000);
@@ -2233,7 +2349,7 @@ async function boot() {
     session = s;
     if (event === 'SIGNED_OUT') { S = null; liveStop(); setTimeout(render, 0); }
   });
-  if (session) { render(); await load(); }
+  if (session) { render(); await load(); askPaid(); }
   else render();
 }
 boot();

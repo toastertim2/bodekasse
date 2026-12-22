@@ -28,6 +28,8 @@ Den rigtige bødeliste og områderne (`supabase/migrations/002_boedeliste.sql`) 
 4. Vælg bøderåd og kasserer under Styring > Brugere.
 5. Del invitationslinket fra Styring > Brugere med kollegerne.
 
+Uden for sæsonen slår admin sæsonpausen til under Styring > Indstillinger. Så kommer der ingen automatiske bøder eller beskeder, før sæsonen startes igen.
+
 Glemmer nogen sin kode, laver admin en midlertidig kode til dem under Styring > Brugere. De skal vælge en ny kode, næste gang de logger ind.
 
 ## Test
