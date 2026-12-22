@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.15.1';
+const VERSION = '1.15.2';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -282,7 +282,6 @@ function keepView() {
 function filterRows(el) {
   const q = lc(el.value).trim(), box = $(el.dataset.filter);
   if (box) $$('[data-s]', box).forEach(r => { r.hidden = !!q && !r.dataset.s.includes(q); });
-  const rec = el.dataset.filter === '#give-types' && $('#give-recent'); if (rec) rec.hidden = !!q;
 }
 /* Store beløb gøres mindre, til de passer i feltet (ens i hele rækken). */
 function fitNumbers(root) {
@@ -680,7 +679,7 @@ async function undoGive() {
   toast(d.n > 1 ? 'Bøderne er fortrudt' : 'Bøden er fortrudt');
   await load();
 }
-/* De bøder, man selv har givet senest (højst 5), øverst i Giv bøde. */
+/* De bøder, man selv har givet senest (højst 5). De står øverst i bødelisten på Giv bøde med et lille ur. */
 function recentTypes(types) {
   const seen = new Set(), list = [];
   for (const f of S.fines.slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))) {
@@ -690,9 +689,16 @@ function recentTypes(types) {
     if (t) list.push(t);
     if (list.length === 5) break;
   }
-  if (!list.length) return '';
-  return `<div id="give-recent"><p class="mini-h">Senest brugt</p><div class="rows recent">${list.map(t => `<button type="button" class="row" data-act="give-type" data-id="${esc(t.id)}">
-    <span class="grow"><span class="t">${esc(t.title)}</span></span><span class="r num">${kr(t.amount)}</span></button>`).join('')}</div><p class="mini-h">Alle bøder</p></div>`;
+  return list;
+}
+const CLOCK = '<svg class="ico-clock" viewBox="0 0 24 24" role="img" aria-label="Senest brugt"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.2V12l3.2 2"/></svg>';
+/* Én samlet bødeliste: først de senest brugte, så resten i den faste rækkefølge. Ingen bøde står to gange. */
+function typeList(types) {
+  const recent = recentTypes(types), rest = types.filter(t => !recent.includes(t));
+  const row = (t, clock) => `<button type="button" class="row" data-act="give-type" data-id="${esc(t.id)}" data-s="${esc(lc(t.title + ' ' + t.description))}">
+         ${clock}<span class="grow"><span class="t">${esc(t.title)}${t.is_example ? ' <span class="tag amber">Eksempel</span>' : ''}</span>${t.description ? `<span class="s">${esc(t.description)}</span>` : ''}</span><span class="r num">${kr(t.amount)}</span></button>`;
+  return `${recent.length ? '<p class="small muted recent-hint">Uret viser de senest brugte</p>' : ''}
+       <div class="rows scroll-box compact" id="give-types">${recent.map(t => row(t, CLOCK)).join('')}${rest.map(t => row(t, '')).join('')}</div>`;
 }
 function newDraft() {
   return { to: null, more: [], type: null, qty: 1, custom: false, amount: '', reason: '', date: '', approve: true };   // date '' = i dag
@@ -734,9 +740,7 @@ function viewGive() {
   const step2 = type
     ? `<div class="picked"><span class="grow">${esc(type.title)}</span><span class="num">${kr(type.amount)}</span><button type="button" class="linkbtn" data-act="give-clear" data-k="type">Skift</button></div>`
     : `<input class="inp search" type="search" placeholder="Søg i bødelisten" data-filter="#give-types" aria-label="Søg i bødelisten">
-       ${recentTypes(types)}
-       <div class="rows scroll-box" id="give-types">${types.map(t => `<button type="button" class="row" data-act="give-type" data-id="${esc(t.id)}" data-s="${esc(lc(t.title + ' ' + t.description))}">
-         <span class="grow"><span class="t">${esc(t.title)}${t.is_example ? ' <span class="tag amber">Eksempel</span>' : ''}</span>${t.description ? `<span class="s">${esc(t.description)}</span>` : ''}</span><span class="r num">${kr(t.amount)}</span></button>`).join('')}</div>`;
+       ${typeList(types)}`;
   return `<h1 class="page-title">Giv en bøde</h1><p class="lead">Vælg fra bødelisten og skriv, hvad der skete. Alle kan se, hvem der gav bøden.</p>
     <form data-form="give" novalidate>
     <div class="step"><div class="step-h"><b>1</b><h2>Hvem?</h2></div>${step1}</div>

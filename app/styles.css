@@ -596,10 +596,12 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .todo-foot { margin: 8px 4px 0; font-size: 12.5px; color: var(--muted); }
 .todo-card .todo .arrow { font-size: 26px; line-height: 1; font-weight: 900; }
 
-/* v1.13: fortryd, senest brugte, afstemning, ugens bøde, streaks */
+/* v1.13: fortryd, bødelisten på Giv bøde, afstemning, ugens bøde, streaks */
 .undo-btn { margin-top: 14px; }
-#give-recent .mini-h { margin: 10px 2px 6px; }
-#give-recent .rows.recent { margin-bottom: 4px; }
+.recent-hint { margin: 0 2px 6px; }
+.rows.compact .row { min-height: 44px; padding: 6px 14px; gap: 8px; }
+.rows.compact .t { line-height: 1.3; overflow-wrap: anywhere; }
+.ico-clock { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .confirm-all { margin-bottom: 10px; }
 .box-form { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
 .box-form .field { flex: 1 1 180px; margin: 0; }

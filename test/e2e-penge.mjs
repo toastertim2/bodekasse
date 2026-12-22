@@ -241,10 +241,31 @@ async function bigNumbers() {
   step('Store beløb og det røde tal passer på små telefoner');
 }
 
+// Bødelisten på "Giv bøde": de 5 senest brugte øverst med et ur, resten bagefter, og ingen bøde to gange.
+async function typeListOnce() {
+  const all = (await q('select id, title, sort from bk.fine_types where active')).sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, 'da'));
+  const used = [3, 40, 11, 25, 3, 50, 18, 7].map(i => all[i]);   // nr. 3 er brugt to gange
+  for (const [i, t] of used.entries()) await q(`insert into bk.fines (fine_type_id, title, base_amount, quantity, amount, recipient_id, proposer_id, reason, happened_on, created_at)
+    values ($1, $2, 5, 1, 5, $3, $4, '', current_date, now() + $5 * interval '1 second')`, [t.id, t.title, id.Sofie, id.Lone, i]);
+  const recent = [7, 18, 50, 3, 25].map(i => all[i].title);
+  await Promise.all([390, 320].map(async (width) => {
+    const p = await phone('Lone', { width });
+    await tab(p, 'giv'); await p.click(`#give-people [data-id="${id.Sofie}"]`); await p.waitForSelector('#give-types');
+    const rows = await p.$$eval('#give-types .row', rs => rs.map(r => ({ t: r.querySelector('.t').textContent, clock: !!r.querySelector('.ico-clock'), h: r.offsetHeight })));
+    assert.deepEqual(rows.filter(r => r.clock).map(r => r.t), recent, 'de 5 senest brugte, nyeste først');
+    assert.deepEqual(rows.map(r => r.t), [...recent, ...all.map(t => t.title).filter(t => !recent.includes(t))], 'resten står i den faste rækkefølge');
+    assert.ok(rows.every(r => r.h >= 44 && r.h < 62), 'rækkerne er lave, men til at ramme');
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'siden er ikke for bred');
+    await p.locator('#give-types').scrollIntoViewIfNeeded(); await shot(p, `boedeliste-${width}`);
+  }));
+  step('Én bødeliste: de senest brugte øverst med ur, og ingen bøde to gange');
+}
+
 // Uafhængige dele samtidig; afstemningen og de store beløb tæller alles betalinger og bøder, så de kommer til sidst.
 await Promise.all([season().then(settingsKept), amounts(), giveAgain().then(mobilePay)]);
 await boxCount();
 await bigNumbers();
+await typeListOnce();
 await browser.close(); await db.end();
 assert.deepEqual(errors, [], 'fejl i appen');
 console.log('E2E OK');
