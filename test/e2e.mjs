@@ -118,6 +118,13 @@ await anders.fill('input[name=qty]', '12');
 await anders.fill('textarea[name=reason]', 'Kom 12 minutter for sent til morgenbriefingen');
 assert.equal(await anders.textContent('#give-total'), '24 kr.');
 assert.ok(!(await anders.isVisible('input[name=approve]')), 'almindelige brugere ser ikke "godkend med det samme"');
+// iPhone gør datofelter 32px for brede, hvis den indbyggede stil ikke er slået fra. Chrome har ikke fejlen, så her tjekkes reglen.
+const dateField = (page, form) => page.$eval(`form[data-form=${form}]`, f => {
+  const d = f.querySelector('input[type=date]'), t = f.querySelector('textarea');
+  return { appearance: getComputedStyle(d).appearance, date: d.getBoundingClientRect().width, text: t.getBoundingClientRect().width };
+});
+let df = await dateField(anders, 'give');
+assert.ok(df.appearance === 'none' && df.date === df.text, 'datofeltet er lige så bredt som tekstfeltet: ' + JSON.stringify(df));
 await shot(anders, 'giv-boede', true);
 await anders.click('form[data-form=give] button[type=submit]');
 await anders.waitForSelector('.done');
@@ -662,6 +669,8 @@ await tim.goto(`${BASE}/#boeder`); await tim.waitForSelector('.slip');
 await tim.locator('.slip', { hasText: 'Smed begge en hel pizza ud' }).filter({ hasText: 'Kasper' }).locator('.slip-title').click();
 await tim.waitForSelector('.sheet [data-act=edit-fine]');
 await tim.click('.sheet [data-act=edit-fine]'); await tim.waitForSelector('form[data-form=edit-fine]');
+df = await dateField(tim, 'edit-fine');
+assert.ok(df.appearance === 'none' && df.date === df.text, 'også når man retter en bøde: ' + JSON.stringify(df));
 const base = Number(await tim.getAttribute('input[data-edit-qty]', 'data-base'));
 await tim.fill('input[data-edit-qty]', '2');
 assert.equal(Number(await tim.inputValue('form[data-form=edit-fine] input[name=amount]')), base * 2, 'beløbet følger antallet');
