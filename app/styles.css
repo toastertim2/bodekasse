@@ -257,7 +257,9 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .row .r .num { font-size: 19px; }
 .row .owe { color: var(--red); }
 .row .plus { color: var(--green); }
-.rows.scroll-box { max-height: 340px; overflow-y: auto; }
+.rows:not(.open):not(.searching) > .extra, .rows.searching > .show-all { display: none; }
+.show-all { display: block; width: 100%; min-height: 48px; padding: 8px 14px; border: 0; border-top: 1.5px solid var(--line); background: none; color: var(--green); font-weight: 800; cursor: pointer; }
+.show-all:active { background: var(--soft); }
 .tag { display: inline-block; padding: 1px 9px; border-radius: 999px; background: var(--soft); font-size: 13px; font-weight: 800; color: var(--muted); margin: 2px 4px 0 0; white-space: nowrap; }
 .tag.red { background: var(--red-soft); color: var(--red); }
 .tag.teal { background: var(--green-soft); color: var(--green); }
@@ -292,7 +294,7 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 }
 
 /* ---------- Giv bøde ---------- */
-.step { margin-top: 24px; }
+.step { margin-top: 24px; scroll-margin-top: 30px; }   /* så overskriften ikke havner under den grønne kant */
 .step:first-of-type { margin-top: 8px; }
 .step-h { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .step-h b { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--sun); color: var(--on-sun); font: 900 15px/1 var(--font); flex: none; }
@@ -498,6 +500,10 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .top.slim { min-height: 6px; }
 .top.slim + .main { padding-top: 26px; }
 .ios-app .top.slim { padding-top: calc(env(safe-area-inset-top) + 12px); }
+.ios-app .step { scroll-margin-top: calc(env(safe-area-inset-top) + 42px); }
+/* iPhone: når siden trækkes forbi bunden, forsvinder den grønne topkant (WebKit-fejl 330140 med position: sticky).
+   Siden stopper derfor ved kanten i stedet for at fjedre. Kun i hjemmeskærm-appen, så "træk for at opdatere" i browseren bliver. */
+html.ios-app { overscroll-behavior-y: none; }
 
 /* ---------- v1.10: mindre bødekort, filtre-knap, kort på Hjem ---------- */
 .slip { padding: 11px 16px 11px 30px; border-radius: 16px; background-position: 16px 0; }
