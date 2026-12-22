@@ -257,9 +257,10 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .row .r .num { font-size: 19px; }
 .row .owe { color: var(--red); }
 .row .plus { color: var(--green); }
-.rows:not(.open):not(.searching) > .extra, .rows.searching > .show-all { display: none; }
-.show-all { display: block; width: 100%; min-height: 48px; padding: 8px 14px; border: 0; border-top: 1.5px solid var(--line); background: none; color: var(--green); font-weight: 800; cursor: pointer; }
-.show-all:active { background: var(--soft); }
+/* Listerne på Giv bøde ruller i deres egen ramme. "contain" gør, at siden bliver stående, mens fingeren er i listen,
+   også når man når enden af den (Tims ønske). Højden skærer en række over, så man kan se, at der er mere. */
+.rows.scroll-box { max-height: 363px; overflow-y: auto; overscroll-behavior-y: contain; }
+.rows.scroll-box.compact { max-height: 340px; }
 .tag { display: inline-block; padding: 1px 9px; border-radius: 999px; background: var(--soft); font-size: 13px; font-weight: 800; color: var(--muted); margin: 2px 4px 0 0; white-space: nowrap; }
 .tag.red { background: var(--red-soft); color: var(--red); }
 .tag.teal { background: var(--green-soft); color: var(--green); }
@@ -301,6 +302,7 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .step-h h2 { font-size: 21px; }
 .picked { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 18px; background: var(--sun-soft); border: 2px solid var(--sun); }
 .picked .grow { flex: 1; font-weight: 900; }
+.picked .av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--card); color: var(--green); font: 900 14px/1 var(--font); }
 .qty { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .qty .btn { width: 50px; padding: 0; font-size: 24px; }
 .qty input { width: 88px; text-align: center; font: 900 22px var(--font); }
@@ -501,7 +503,7 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .top.slim + .main { padding-top: 26px; }
 .ios-app .top.slim { padding-top: calc(env(safe-area-inset-top) + 12px); }
 .ios-app .step { scroll-margin-top: calc(env(safe-area-inset-top) + 42px); }
-/* Brug IKKE overscroll-behavior på html eller body: med v1.15.3 kunne siden slet ikke rulle i hjemmeskærm-appen på iPhone.
+/* Brug ikke overscroll-behavior på html eller body: med v1.15.3 meldte Tim, at man slet ikke kunne rulle på iPhone.
    At den grønne topkant kort forsvinder, når siden trækkes forbi bunden, er WebKit-fejl 330140 (position: sticky). */
 
 /* ---------- v1.10: mindre bødekort, filtre-knap, kort på Hjem ---------- */

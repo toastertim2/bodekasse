@@ -121,7 +121,7 @@ async function giveAgain() {
   await p.clock.runFor(80000); await p.waitForTimeout(600);
   await tab(p, 'giv');
 
-  // Søgning, udfoldede lister og hvor langt man har rullet, overlever, at appen henter nyt i baggrunden
+  // Søgning og rullede lister overlever, at appen henter nyt i baggrunden
   await p.fill('[data-filter="#give-people"]', 'lon');
   await p.evaluate(() => document.activeElement.blur());
   let n = day; await p.clock.runFor(80000); await p.waitForTimeout(600);
@@ -129,12 +129,10 @@ async function giveAgain() {
   assert.equal(await p.inputValue('[data-filter="#give-people"]'), 'lon');
   assert.equal(await p.locator('#give-people .row:visible').count(), 1);
   await p.click(`#give-people [data-id="${id.Lone}"]`);
-  await p.click('#give-types .show-all'); await p.waitForTimeout(700);
-  await p.evaluate(() => window.scrollTo(0, 900));
+  await p.evaluate(() => { document.querySelector('#give-types').scrollTop = 900; });
   n = day; await p.clock.runFor(80000); await p.waitForTimeout(600);
   assert.ok(day > n);
-  assert.equal(await p.evaluate(() => window.scrollY), 900);
-  assert.equal(await p.textContent('#give-types .show-all'), 'Vis færre', 'listen er stadig foldet ud');
+  assert.equal(await p.evaluate(() => document.querySelector('#give-types').scrollTop), 900);
 
   // Dagens dato, også når appen har stået åben siden i går
   await p.click(`#give-types [data-act=give-type][data-id="${type.id}"]`);
@@ -243,7 +241,7 @@ async function bigNumbers() {
   step('Store beløb og det røde tal passer på små telefoner');
 }
 
-// Listerne på "Giv bøde": kun siden ruller, resten foldes ud med "Vis alle", og de 5 senest brugte bøder står øverst med et ur.
+// Listerne på "Giv bøde": listen og siden ruller hver for sig, uden at det blandes sammen. De 5 senest brugte bøder står øverst med et ur.
 async function typeListOnce() {
   const all = (await q('select id, title, sort from bk.fine_types where active')).sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, 'da'));
   const used = [3, 40, 11, 25, 3, 50, 18, 7].map(i => all[i]);   // nr. 3 er brugt to gange
@@ -256,62 +254,58 @@ async function typeListOnce() {
   await Promise.all([390, 320].map(async (width) => {
     const p = await phone('Lone', { width });
     const shown = (l) => p.locator(`${l} .row:visible`).count();
-    // Et rigtigt swipe med fingeren midt på listen skal flytte siden, og listen må aldrig rulle for sig selv
+    // Et rigtigt swipe med fingeren. Svaret er, hvor langt siden og listen har flyttet sig.
     const cdp = await p.context().newCDPSession(p);
-    const swipe = async (l, dy) => {
-      const b = await p.locator(l).boundingBox(), from = await p.evaluate(() => window.scrollY);
-      const x = width / 2, y = Math.round(Math.min(Math.max(b.y + 60, 640), b.y + b.height - 10, 720));
+    const at = (l) => p.evaluate(q => [window.scrollY, document.querySelector(q).scrollTop], l);
+    const swipe = async (l, dy, y) => {
+      const b = await p.locator(l).boundingBox(), from = await at(l), x = width / 2;
+      const y0 = y || Math.round(dy < 0 ? Math.min(b.y + b.height - 20, 740) : Math.max(b.y + 20, 60));
       const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
-      await touch('touchStart', { x, y });
-      for (let i = 1; i <= 12; i++) { await touch('touchMove', { x, y: y + dy * i / 12 }); await p.waitForTimeout(16); }
+      await touch('touchStart', { x, y: y0 });
+      for (let i = 1; i <= 12; i++) { await touch('touchMove', { x, y: y0 + dy * i / 12 }); await p.waitForTimeout(16); }
       await p.waitForTimeout(80); await touch('touchEnd'); await p.waitForTimeout(150);
-      assert.equal(await p.$eval(l, e => e.scrollTop), 0, 'listen ruller ikke for sig selv');
-      return await p.evaluate(() => window.scrollY) - from;
+      const to = await at(l); return { page: Math.round(to[0] - from[0]), list: Math.round(to[1] - from[1]) };
+    };
+    // Rul listen helt i bund og videre, og helt op igen: siden må ikke røre sig
+    const wholeList = async (l) => {
+      const max = await p.$eval(l, e => e.scrollHeight - e.clientHeight), page = (await at(l))[0];
+      assert.ok(max > 1000, 'listen er lang: ' + max);
+      assert.ok((await swipe(l, -200)).list > 150, 'listen ruller, når man swiper i den');
+      await p.$eval(l, e => { e.scrollTop = e.scrollHeight; });
+      for (let i = 0; i < 2; i++) assert.equal((await swipe(l, -200)).page, 0, 'siden bliver stående, når listen er i bund');
+      assert.ok((await swipe(l, 200)).list < -150, 'og man kan rulle op igen');
+      await p.$eval(l, e => { e.scrollTop = 0; });
+      assert.equal((await swipe(l, 200)).page, 0, 'siden bliver stående, når listen er i top');
+      assert.equal((await at(l))[0], page);
     };
     const stepTop = (i) => p.evaluate(n => Math.round(document.querySelectorAll('.step-h')[n].getBoundingClientRect().top), i);
     await tab(p, 'giv');
-    assert.equal(await shown('#give-people'), 5);
-    // Chrome viser ikke fejlen: på iPhone kunne siden slet ikke rulle, da hjemmeskærm-appen havde overscroll-behavior på html (v1.15.3)
-    const locks = await p.evaluate(() => {
-      const root = document.documentElement; root.classList.add('ios-app');
-      const r = [root, document.body].flatMap(e => { const c = getComputedStyle(e); return [c.overscrollBehaviorY, c.touchAction, c.overflowY === 'hidden' ? 'hidden' : 'auto']; });
-      root.classList.remove('ios-app'); return r;
-    });
-    assert.ok(locks.every(v => v === 'auto'), 'intet må låse rulningen på iPhone: ' + locks);
     const n = (await one('select count(*)::int n from bk.profiles where active')).n;
     const people = await p.locator('#give-people .row').count();
     assert.ok(people >= n - 1 && people >= 39, 'alle kolleger er i listen: ' + people);
-    assert.equal(await p.textContent('#give-people .show-all'), `Vis alle ${people} personer`);
-    await shot(p, `giv-foldet-${width}`);
-    assert.ok(await swipe('#give-people', -300) > 200, 'siden ruller, når man swiper på navnene');
-    await p.click('#give-people .show-all');
     assert.equal(await shown('#give-people'), people);
-    for (let i = 0; i < 3; i++) assert.ok(await swipe('#give-people', -500) > 350, 'siden ruller hele vejen gennem den lange liste');
-    await p.click('#give-people .show-all'); await p.waitForTimeout(700);
-    assert.equal(await shown('#give-people'), 5, 'Vis færre');
+    await shot(p, `giv-navne-${width}`);
+    await wholeList('#give-people');
+    const outside = await swipe('#give-people', -150, Math.round((await p.locator('.lead').boundingBox()).y + 10));
+    assert.ok(outside.page > 20 && outside.list === 0, 'uden for listen ruller siden, og listen står stille: ' + JSON.stringify(outside));
     await p.fill('[data-filter="#give-people"]', 'kollega 34');
-    assert.equal(await shown('#give-people'), 1, 'søgning finder også dem, der ikke vises');
-    assert.equal(await p.isVisible('#give-people .show-all'), false);
-    await p.fill('[data-filter="#give-people"]', ''); assert.equal(await shown('#give-people'), 5);
-    await p.click('#give-people .show-all'); await p.click(`#give-people [data-id="${id.Sofie}"]`); await p.waitForSelector('.picked'); await p.waitForTimeout(700);
+    assert.equal(await shown('#give-people'), 1);
+    await p.fill('[data-filter="#give-people"]', '');
+    await p.click(`#give-people [data-id="${id.Sofie}"]`); await p.waitForSelector('.picked'); await p.waitForTimeout(700);
+    const av = await p.locator('.picked .av').boundingBox(); assert.deepEqual([av.width, av.height], [40, 40], 'profilbilledet er lille, når personen er valgt');
     assert.ok(await stepTop(1) >= 18, 'overskriften "Hvilken bøde?" er ikke gemt under den grønne kant: ' + await stepTop(1));
-    assert.equal(await shown('#give-types'), 8);
-    await shot(p, `boedeliste-foldet-${width}`);
-    await p.click('#give-types .show-all');
     assert.equal(await shown('#give-types'), all.length);
     const rows = await p.$$eval('#give-types .row', rs => rs.map(r => ({ t: r.querySelector('.t').textContent, clock: !!r.querySelector('.ico-clock'), h: r.offsetHeight })));
     assert.deepEqual(rows.filter(r => r.clock).map(r => r.t), recent, 'de 5 senest brugte, nyeste først');
     assert.deepEqual(rows.map(r => r.t), [...recent, ...all.map(t => t.title).filter(t => !recent.includes(t))], 'resten står i den faste rækkefølge');
     assert.ok(rows.every(r => r.h >= 44 && r.h < 62), 'rækkerne er lave, men til at ramme');
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'siden er ikke for bred');
-    for (let i = 0; i < 3; i++) assert.ok(await swipe('#give-types', -500) > 350, 'siden ruller hele vejen gennem bødelisten');
+    await wholeList('#give-types');
     await shot(p, `boedeliste-${width}`);
     await p.click('#give-types .row >> nth=-1'); await p.waitForSelector('#give-total'); await p.waitForTimeout(700);
     assert.ok(await stepTop(2) >= 18 && await stepTop(2) < 700, 'man lander ved "Antal": ' + await stepTop(2));
-    await p.click('[data-act=give-clear][data-k=type]');
-    assert.equal(await shown('#give-types'), 8, 'listen er foldet sammen igen efter et valg');
   }));
-  step('Giv bøde med 40 personer og hele bødelisten: kun siden ruller, "Vis alle", søgning, og de senest brugte øverst');
+  step('Giv bøde med 40 personer og hele bødelisten: listen og siden ruller hver for sig, søgning, og de senest brugte øverst');
 }
 
 // Uafhængige dele samtidig; afstemningen og de store beløb tæller alles betalinger og bøder, så de kommer til sidst.
