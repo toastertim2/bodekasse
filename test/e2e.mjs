@@ -744,15 +744,25 @@ await shot(tim, 'naevn-kommentar');
 await tim.click('.sheet .x');
 step('Tal på app-ikonet passer med serveren, "Giv bøde" fra en persons side, og @nævn i kommentarer');
 
-// 20. Fortryd, senest brugte bøder, Godkend alle og afstemning af kassen, ugens bøde og streaks
+// 20. Fortryd, én samlet bødeliste med de senest brugte først, Godkend alle og afstemning af kassen, ugens bøde og streaks
 await tim.goto(`${BASE}/#giv`); await tim.reload(); await tim.waitForSelector('#give-people');
 await tim.click('#give-people [data-act=give-to]:has-text("Kasper")');
-await tim.waitForSelector('#give-recent .row');
+await tim.waitForSelector('#give-types .ico-clock');
+const listed = await tim.$$eval('#give-types .row', rs => rs.map(r => ({ id: r.dataset.id, title: r.querySelector('.t').textContent, clock: !!r.querySelector('.ico-clock'), h: r.getBoundingClientRect().height })));
+const typesDb = (await db.query('select id, title from bk.fine_types where active')).rows;
+const usedDb = (await db.query(`select f.fine_type_id id from bk.fines f join bk.profiles p on p.id = f.proposer_id join bk.fine_types t on t.id = f.fine_type_id
+  where p.name = 'Tim' and t.active group by 1 order by max(f.created_at) desc limit 5`)).rows.map(r => String(r.id));
+assert.deepEqual(listed.map(r => r.id).sort(), typesDb.map(t => String(t.id)).sort(), 'alle bøder står på listen præcis én gang');
+assert.deepEqual(listed.filter(r => r.clock).map(r => r.id), usedDb, 'uret står på de senest brugte, nyeste først');
+assert.ok(listed.slice(0, usedDb.length).every(r => r.clock), 'de senest brugte står øverst');
+assert.ok(listed.every(r => r.h >= 44 && r.h < 62), 'rækkerne er lave, men til at ramme: ' + listed.map(r => r.h));
+assert.equal(await tim.isVisible('.recent-hint'), true);
+await tim.locator('[data-filter="#give-types"]').scrollIntoViewIfNeeded(); await shot(tim, 'samlet-boedeliste');
 await tim.fill('[data-filter="#give-types"]', 'radio'); await tim.waitForTimeout(100);
-assert.ok(await tim.isHidden('#give-recent'), 'senest brugte skjules, mens man søger');
+const hits = await tim.$$eval('#give-types .row', rs => rs.filter(r => r.offsetParent).map(r => r.querySelector('.t').textContent));
+assert.deepEqual([...hits].sort(), listed.map(r => r.title).filter(t => /radio/i.test(t)).sort(), 'søgning viser hver bøde én gang');
 await tim.fill('[data-filter="#give-types"]', ''); await tim.dispatchEvent('[data-filter="#give-types"]', 'input');
-await shot(tim, 'senest-brugte');
-await tim.click('#give-recent .row');
+await tim.click('#give-types .row >> nth=0');
 const undoneBefore = (await db.query('select count(*)::int n from bk.fines where undone')).rows[0].n;
 await tim.click('form[data-form=give] button[type=submit]');
 await tim.waitForSelector('[data-act=give-undo]');
@@ -798,7 +808,7 @@ await kasper.locator('#box-check').scrollIntoViewIfNeeded(); await shot(kasper, 
 await kasper.click('.confirm-all'); await kasper.waitForSelector('.sheet [data-act=confirm-all-go]');
 await kasper.click('.sheet [data-act=confirm-all-go]'); await kasper.waitForSelector('.toast.show:has-text("godkendt")');
 assert.equal((await db.query(`select count(*)::int n from bk.payments where status = 'reported'`)).rows[0].n, 0, 'alle meldte er godkendt');
-step('Fortryd, senest brugte bøder, Godkend alle og afstemning, ugens bøde og streaks');
+step('Fortryd, én samlet bødeliste, Godkend alle og afstemning, ugens bøde og streaks');
 
 // 21. iPhone: vejledning til hjemmeskærmen, tilpasset browseren
 const UA = {
