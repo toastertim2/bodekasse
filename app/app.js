@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.15.2';
+const VERSION = '1.15.3';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -263,25 +263,42 @@ function render() {
   }
 }
 /* Når den samme side tegnes igen (fx fordi appen henter nyt i baggrunden), beholdes det, man har
-   skrevet i søgefelterne, og hvor langt man har rullet i listerne. */
+   skrevet i søgefelterne, og hvor langt man har rullet. */
 let shownView = '';
 function keepView() {
   const view = `${ui.tab}-${ui.sub}`, same = view === shownView;
   shownView = view;
   if (!same) return () => {};
   const found = $$('input[data-filter]', appEl).filter(i => i.value).map(i => [i.dataset.filter, i.value]);
-  const lists = $$('.scroll-box[id]', appEl).filter(b => b.scrollTop).map(b => [b.id, b.scrollTop]);
   const y = window.scrollY;
   return () => {
     for (const [sel, v] of found) { const i = $(`input[data-filter="${sel}"]`, appEl); if (i) { i.value = v; filterRows(i); } }
-    for (const [id, top] of lists) { const b = document.getElementById(id); if (b) b.scrollTop = top; }
     if (window.scrollY !== y) window.scrollTo(0, y);
   };
 }
-/* Søgefelter over en liste: vis kun de rækker, der passer. */
+/* Søgefelter over en liste: vis kun de rækker, der passer. Der søges også i de rækker, som "Vis alle" gemmer. */
 function filterRows(el) {
   const q = lc(el.value).trim(), box = $(el.dataset.filter);
-  if (box) $$('[data-s]', box).forEach(r => { r.hidden = !!q && !r.dataset.s.includes(q); });
+  if (!box) return;
+  box.classList.toggle('searching', !!q);
+  $$('[data-s]', box).forEach(r => { r.hidden = !!q && !r.dataset.s.includes(q); });
+}
+/* Listerne på Giv bøde ruller ikke for sig selv, for så kæmper listen og siden om fingeren på telefonen.
+   I stedet vises de første rækker og en knap, der folder resten ud, så kun siden ruller. */
+const SHORT = { people: 5, types: 8 };
+function shortList(k, cls, items, row, what) {
+  const cut = items.length > SHORT[k] + 2, open = cut && !!(ui.give.open || {})[k];
+  const more = `Vis alle ${items.length} ${what}`, less = 'Vis færre';
+  return `<div class="rows ${cls}${open ? ' open' : ''}" id="give-${k}">${items.map((x, i) => row(x, cut && i >= SHORT[k] ? ' extra' : '')).join('')}${cut
+    ? `<button type="button" class="show-all" data-act="give-all" data-k="${k}" data-more="${more}" data-less="${less}" aria-expanded="${open}" aria-controls="give-${k}">${open ? less : more}</button>` : ''}</div>`;
+}
+function toggleAll(el) {
+  const k = el.dataset.k, open = !(ui.give.open || {})[k];
+  ui.give.open = { ...ui.give.open, [k]: open };
+  $(`#give-${k}`).classList.toggle('open', open);
+  el.textContent = open ? el.dataset.less : el.dataset.more;
+  el.setAttribute('aria-expanded', open);
+  if (!open) scrollToStep(k === 'people' ? 1 : 2);
 }
 /* Store beløb gøres mindre, til de passer i feltet (ens i hele rækken). */
 function fitNumbers(root) {
@@ -695,13 +712,13 @@ const CLOCK = '<svg class="ico-clock" viewBox="0 0 24 24" role="img" aria-label=
 /* Én samlet bødeliste: først de senest brugte, så resten i den faste rækkefølge. Ingen bøde står to gange. */
 function typeList(types) {
   const recent = recentTypes(types), rest = types.filter(t => !recent.includes(t));
-  const row = (t, clock) => `<button type="button" class="row" data-act="give-type" data-id="${esc(t.id)}" data-s="${esc(lc(t.title + ' ' + t.description))}">
-         ${clock}<span class="grow"><span class="t">${esc(t.title)}${t.is_example ? ' <span class="tag amber">Eksempel</span>' : ''}</span>${t.description ? `<span class="s">${esc(t.description)}</span>` : ''}</span><span class="r num">${kr(t.amount)}</span></button>`;
+  const row = (t, extra) => `<button type="button" class="row${extra}" data-act="give-type" data-id="${esc(t.id)}" data-s="${esc(lc(t.title + ' ' + t.description))}">
+         ${recent.includes(t) ? CLOCK : ''}<span class="grow"><span class="t">${esc(t.title)}${t.is_example ? ' <span class="tag amber">Eksempel</span>' : ''}</span>${t.description ? `<span class="s">${esc(t.description)}</span>` : ''}</span><span class="r num">${kr(t.amount)}</span></button>`;
   return `${recent.length ? '<p class="small muted recent-hint">Uret viser de senest brugte</p>' : ''}
-       <div class="rows scroll-box compact" id="give-types">${recent.map(t => row(t, CLOCK)).join('')}${rest.map(t => row(t, '')).join('')}</div>`;
+       ${shortList('types', 'compact', [...recent, ...rest], row, 'bøder')}`;
 }
 function newDraft() {
-  return { to: null, more: [], type: null, qty: 1, custom: false, amount: '', reason: '', date: '', approve: true };   // date '' = i dag
+  return { to: null, more: [], type: null, qty: 1, custom: false, amount: '', reason: '', date: '', approve: true, open: {} };   // date '' = i dag; open = lister, der er foldet ud
 }
 const listNames = (a) => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' og ' + a[a.length - 1];
 function draftAmount() {
@@ -735,8 +752,8 @@ function viewGive() {
        ${left.length && more.length < 19 ? `<label class="sel add-more"><span class="vh">Tilføj en person mere</span><select class="inp" data-give-add aria-label="Tilføj en person mere"><option value="">+ Tilføj en person mere</option>${left.map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</option>`).join('')}</select></label>` : ''}
        ${more.length ? `<p class="small muted">Alle ${more.length + 1} får den samme bøde med samme beløb og begrundelse.</p>` : ''}`
     : `<input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#give-people" aria-label="Søg efter kollega">
-       <div class="rows scroll-box" id="give-people">${people.map(p => `<button type="button" class="row" data-act="give-to" data-id="${esc(p.id)}" data-s="${esc(lc(p.name + ' ' + areaName(p.area_id)))}">
-         ${avatar(p.id, p.name)}<span class="grow"><span class="t">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</span>${p.area_id ? `<span class="s">${esc(areaName(p.area_id))}</span>` : ''}</span></button>`).join('')}</div>`;
+       ${shortList('people', '', people, (p, extra) => `<button type="button" class="row${extra}" data-act="give-to" data-id="${esc(p.id)}" data-s="${esc(lc(p.name + ' ' + areaName(p.area_id)))}">
+         ${avatar(p.id, p.name)}<span class="grow"><span class="t">${esc(p.name)}${p.id === me().id ? ' (dig selv)' : ''}</span>${p.area_id ? `<span class="s">${esc(areaName(p.area_id))}</span>` : ''}</span></button>`, 'personer')}`;
   const step2 = type
     ? `<div class="picked"><span class="grow">${esc(type.title)}</span><span class="num">${kr(type.amount)}</span><button type="button" class="linkbtn" data-act="give-clear" data-k="type">Skift</button></div>`
     : `<input class="inp search" type="search" placeholder="Søg i bødelisten" data-filter="#give-types" aria-label="Søg i bødelisten">
@@ -2079,8 +2096,9 @@ document.addEventListener('click', (ev) => {
       ui.give.to = id; ui.give.more = (ui.give.more || []).filter(x => x !== id); ui.give.approve = true;
       closeSheet(true); go('giv'); setTimeout(() => scrollToStep(2), 80); return;
     case 'mention': return pickMention(el);
-    case 'give-to': ui.give.to = id; ui.give.more = (ui.give.more || []).filter(x => x !== id); ui.give.approve = true; render(); return scrollToStep(2);
-    case 'give-type': ui.give.type = Number(id); ui.give.qty = 1; ui.give.custom = false; ui.give.amount = ''; render(); return scrollToStep(3);
+    case 'give-all': return toggleAll(el);
+    case 'give-to': ui.give.to = id; ui.give.open = {}; ui.give.more = (ui.give.more || []).filter(x => x !== id); ui.give.approve = true; render(); return scrollToStep(2);
+    case 'give-type': ui.give.type = Number(id); ui.give.open = {}; ui.give.qty = 1; ui.give.custom = false; ui.give.amount = ''; render(); return scrollToStep(3);
     case 'give-clear': ui.give[el.dataset.k] = null; if (el.dataset.k === 'to') ui.give.more = []; return render();
     case 'give-more-del': ui.give.more = (ui.give.more || []).filter(x => x !== id); return render();
     case 'give-again': ui.giveDone = null; return render();

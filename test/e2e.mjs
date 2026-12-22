@@ -748,6 +748,7 @@ step('Tal på app-ikonet passer med serveren, "Giv bøde" fra en persons side, o
 await tim.goto(`${BASE}/#giv`); await tim.reload(); await tim.waitForSelector('#give-people');
 await tim.click('#give-people [data-act=give-to]:has-text("Kasper")');
 await tim.waitForSelector('#give-types .ico-clock');
+await tim.click('#give-types .show-all');
 const listed = await tim.$$eval('#give-types .row', rs => rs.map(r => ({ id: r.dataset.id, title: r.querySelector('.t').textContent, clock: !!r.querySelector('.ico-clock'), h: r.getBoundingClientRect().height })));
 const typesDb = (await db.query('select id, title from bk.fine_types where active')).rows;
 const usedDb = (await db.query(`select f.fine_type_id id from bk.fines f join bk.profiles p on p.id = f.proposer_id join bk.fine_types t on t.id = f.fine_type_id

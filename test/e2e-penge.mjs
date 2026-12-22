@@ -121,7 +121,7 @@ async function giveAgain() {
   await p.clock.runFor(80000); await p.waitForTimeout(600);
   await tab(p, 'giv');
 
-  // Søgning og rullede lister overlever, at appen henter nyt i baggrunden
+  // Søgning, udfoldede lister og hvor langt man har rullet, overlever, at appen henter nyt i baggrunden
   await p.fill('[data-filter="#give-people"]', 'lon');
   await p.evaluate(() => document.activeElement.blur());
   let n = day; await p.clock.runFor(80000); await p.waitForTimeout(600);
@@ -129,10 +129,12 @@ async function giveAgain() {
   assert.equal(await p.inputValue('[data-filter="#give-people"]'), 'lon');
   assert.equal(await p.locator('#give-people .row:visible').count(), 1);
   await p.click(`#give-people [data-id="${id.Lone}"]`);
-  await p.evaluate(() => { document.querySelector('#give-types').scrollTop = 900; });
+  await p.click('#give-types .show-all'); await p.waitForTimeout(700);
+  await p.evaluate(() => window.scrollTo(0, 900));
   n = day; await p.clock.runFor(80000); await p.waitForTimeout(600);
   assert.ok(day > n);
-  assert.equal(await p.evaluate(() => document.querySelector('#give-types').scrollTop), 900);
+  assert.equal(await p.evaluate(() => window.scrollY), 900);
+  assert.equal(await p.textContent('#give-types .show-all'), 'Vis færre', 'listen er stadig foldet ud');
 
   // Dagens dato, også når appen har stået åben siden i går
   await p.click(`#give-types [data-act=give-type][data-id="${type.id}"]`);
@@ -241,24 +243,68 @@ async function bigNumbers() {
   step('Store beløb og det røde tal passer på små telefoner');
 }
 
-// Bødelisten på "Giv bøde": de 5 senest brugte øverst med et ur, resten bagefter, og ingen bøde to gange.
+// Listerne på "Giv bøde": kun siden ruller, resten foldes ud med "Vis alle", og de 5 senest brugte bøder står øverst med et ur.
 async function typeListOnce() {
   const all = (await q('select id, title, sort from bk.fine_types where active')).sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, 'da'));
   const used = [3, 40, 11, 25, 3, 50, 18, 7].map(i => all[i]);   // nr. 3 er brugt to gange
   for (const [i, t] of used.entries()) await q(`insert into bk.fines (fine_type_id, title, base_amount, quantity, amount, recipient_id, proposer_id, reason, happened_on, created_at)
     values ($1, $2, 5, 1, 5, $3, $4, '', current_date, now() + $5 * interval '1 second')`, [t.id, t.title, id.Sofie, id.Lone, i]);
   const recent = [7, 18, 50, 3, 25].map(i => all[i].title);
+  // Så mange kolleger, som der ventes i april
+  for (let i = 1; i <= 34; i++) await q(`insert into auth.users (id, email, encrypted_password, email_confirmed_at, raw_user_meta_data) values ($1, $2, 'x', now(), $3)`,
+    [randomUUID(), `kollega${i}@test.dk`, { name: `Kollega ${i}`, invite_code: code, area_id: String(areas[i % areas.length].id) }]);
   await Promise.all([390, 320].map(async (width) => {
     const p = await phone('Lone', { width });
-    await tab(p, 'giv'); await p.click(`#give-people [data-id="${id.Sofie}"]`); await p.waitForSelector('#give-types');
+    const shown = (l) => p.locator(`${l} .row:visible`).count();
+    // Et rigtigt swipe med fingeren midt på listen skal flytte siden, og listen må aldrig rulle for sig selv
+    const cdp = await p.context().newCDPSession(p);
+    const swipe = async (l, dy) => {
+      const b = await p.locator(l).boundingBox(), from = await p.evaluate(() => window.scrollY);
+      const x = width / 2, y = Math.round(Math.min(Math.max(b.y + 60, 640), b.y + b.height - 10, 720));
+      const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+      await touch('touchStart', { x, y });
+      for (let i = 1; i <= 12; i++) { await touch('touchMove', { x, y: y + dy * i / 12 }); await p.waitForTimeout(16); }
+      await p.waitForTimeout(80); await touch('touchEnd'); await p.waitForTimeout(150);
+      assert.equal(await p.$eval(l, e => e.scrollTop), 0, 'listen ruller ikke for sig selv');
+      return await p.evaluate(() => window.scrollY) - from;
+    };
+    const stepTop = (i) => p.evaluate(n => Math.round(document.querySelectorAll('.step-h')[n].getBoundingClientRect().top), i);
+    await tab(p, 'giv');
+    assert.equal(await shown('#give-people'), 5);
+    const n = (await one('select count(*)::int n from bk.profiles where active')).n;
+    const people = await p.locator('#give-people .row').count();
+    assert.ok(people >= n - 1 && people >= 39, 'alle kolleger er i listen: ' + people);
+    assert.equal(await p.textContent('#give-people .show-all'), `Vis alle ${people} personer`);
+    await shot(p, `giv-foldet-${width}`);
+    assert.ok(await swipe('#give-people', -300) > 200, 'siden ruller, når man swiper på navnene');
+    await p.click('#give-people .show-all');
+    assert.equal(await shown('#give-people'), people);
+    for (let i = 0; i < 3; i++) assert.ok(await swipe('#give-people', -500) > 350, 'siden ruller hele vejen gennem den lange liste');
+    await p.click('#give-people .show-all'); await p.waitForTimeout(700);
+    assert.equal(await shown('#give-people'), 5, 'Vis færre');
+    await p.fill('[data-filter="#give-people"]', 'kollega 34');
+    assert.equal(await shown('#give-people'), 1, 'søgning finder også dem, der ikke vises');
+    assert.equal(await p.isVisible('#give-people .show-all'), false);
+    await p.fill('[data-filter="#give-people"]', ''); assert.equal(await shown('#give-people'), 5);
+    await p.click('#give-people .show-all'); await p.click(`#give-people [data-id="${id.Sofie}"]`); await p.waitForSelector('.picked'); await p.waitForTimeout(700);
+    assert.ok(await stepTop(1) >= 18, 'overskriften "Hvilken bøde?" er ikke gemt under den grønne kant: ' + await stepTop(1));
+    assert.equal(await shown('#give-types'), 8);
+    await shot(p, `boedeliste-foldet-${width}`);
+    await p.click('#give-types .show-all');
+    assert.equal(await shown('#give-types'), all.length);
     const rows = await p.$$eval('#give-types .row', rs => rs.map(r => ({ t: r.querySelector('.t').textContent, clock: !!r.querySelector('.ico-clock'), h: r.offsetHeight })));
     assert.deepEqual(rows.filter(r => r.clock).map(r => r.t), recent, 'de 5 senest brugte, nyeste først');
     assert.deepEqual(rows.map(r => r.t), [...recent, ...all.map(t => t.title).filter(t => !recent.includes(t))], 'resten står i den faste rækkefølge');
     assert.ok(rows.every(r => r.h >= 44 && r.h < 62), 'rækkerne er lave, men til at ramme');
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'siden er ikke for bred');
-    await p.locator('#give-types').scrollIntoViewIfNeeded(); await shot(p, `boedeliste-${width}`);
+    for (let i = 0; i < 3; i++) assert.ok(await swipe('#give-types', -500) > 350, 'siden ruller hele vejen gennem bødelisten');
+    await shot(p, `boedeliste-${width}`);
+    await p.click('#give-types .row >> nth=-1'); await p.waitForSelector('#give-total'); await p.waitForTimeout(700);
+    assert.ok(await stepTop(2) >= 18 && await stepTop(2) < 700, 'man lander ved "Antal": ' + await stepTop(2));
+    await p.click('[data-act=give-clear][data-k=type]');
+    assert.equal(await shown('#give-types'), 8, 'listen er foldet sammen igen efter et valg');
   }));
-  step('Én bødeliste: de senest brugte øverst med ur, og ingen bøde to gange');
+  step('Giv bøde med 40 personer og hele bødelisten: kun siden ruller, "Vis alle", søgning, og de senest brugte øverst');
 }
 
 // Uafhængige dele samtidig; afstemningen og de store beløb tæller alles betalinger og bøder, så de kommer til sidst.
