@@ -592,12 +592,13 @@ step(`Push: indstilling i profilen (${pushOkNow ? 'telefonen blev tilmeldt' : 't
 
 // 18b. Rangliste og statistik
 await tim.goto(`${BASE}/#saldo-rangliste`); await tim.waitForSelector('.row.rank');
-const kingsDb = (await db.query(`select p.name, sum(f.amount)::int s from bk.fines f join bk.profiles p on p.id = f.recipient_id
+const kingsDb = (await db.query(`select p.name, count(*)::int n, sum(f.amount)::int s from bk.fines f join bk.profiles p on p.id = f.recipient_id
   where f.status = 'approved' and f.created_at >= date_trunc('month', now() at time zone 'Europe/Copenhagen') at time zone 'Europe/Copenhagen'
-  group by p.name order by s desc, p.name limit 1`)).rows[0];
+  group by p.name order by n desc, s desc, p.name limit 1`)).rows[0];   // flest bøder, og flest kroner ved lige mange
 assert.ok(kingsDb, 'der er bøder i denne måned');
-assert.match(await tim.textContent('#kings-kr .row.rank'), new RegExp(kingsDb.name.split(' ')[0]));
-assert.match(await tim.textContent('#kings-kr .row.rank'), /Månedens bødekonge/);
+const first = await tim.textContent('#kings-n :is(.pod.p1, .row.rank)');
+assert.match(first, new RegExp(kingsDb.name.split(' ')[0]));
+assert.match(first, /Månedens bødekonge/);
 await shot(tim, 'rangliste');
 await tim.click('[data-act=stat-period][data-p=alt]'); await tim.waitForSelector('.chip.on[data-p=alt]');
 await tim.click('.subnav a[href="#saldo-statistik"]'); await tim.waitForSelector('.big-fine');
@@ -820,7 +821,7 @@ await tim.locator('.sheet .trophies').scrollIntoViewIfNeeded(); await shot(tim, 
 await tim.click('.sheet .x');
 await tim.goto(`${BASE}/#saldo-rangliste`); await tim.waitForSelector('#kings-n');
 for (const id of ['kings-n', 'givers-n']) {
-  const counts = await tim.$$eval(`#${id} .row.rank .r .num`, els => els.map(e => Number(e.textContent)));
+  const counts = await tim.$$eval(`#${id} :is(.pod-b > span, .row.rank .r .num)`, els => els.map(e => parseInt(e.textContent, 10))); // podiet og listen under det
   assert.ok(counts.length && counts.every((v, i) => !i || v <= counts[i - 1]), `${id} sorteret efter antal: ` + counts);
 }
 const order = await tim.$$eval('main .sec[id]', ss => ss.map(s => s.id));

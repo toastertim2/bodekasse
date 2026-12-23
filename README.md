@@ -5,6 +5,7 @@ En lille webapp til arbejdspladsens bødekasse. Den åbnes i browseren på telef
 - Alle kan foreslå bøder fra en fast bødeliste, med antal, beløb og begrundelse.
 - Bøderådet godkender eller afviser forslag. Én godkendelse er nok.
 - Man betaler til MobilePay Box, og kassereren bekræfter, når pengene er kommet.
+- Guiden "Sådan virker appen" (`#guide`) forklarer alt, en almindelig bruger kan. Den skal rettes, når en funktion eller en knap ændres.
 - Alle kan se alle bøder med status (afventer, godkendt, betalt) og alles saldo.
 - Administratoren styrer brugere, roller, områder, bødelisten og MobilePay-oplysninger.
 
