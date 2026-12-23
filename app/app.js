@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.15.8';
+const VERSION = '1.16.1';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -41,9 +41,14 @@ const initials = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(
 let AVATARS = (() => { try { return JSON.parse(localStorage.getItem('bk.av') || '{}') || {}; } catch { return {}; } })();
 const AV_OK = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const avSrc = (id) => { const x = AVATARS[id]; return x && AV_OK.test(x.d) ? x.d : ''; };
-const avatar = (id, name, cls = 'av') => { const src = avSrc(id); return `<span class="${cls}${src ? ' pic' : ''}">${src ? `<img src="${src}" alt="">` : esc(initials(name || nm(id)))}</span>`; };
+const avatar = (id, name, cls = 'av') => { const src = avSrc(id), c = areaColor((P.get(id) || {}).area_id); return `<span class="${cls}${src ? ' pic' : ''}${c ? ` ar-${c}` : ''}">${src ? `<img src="${src}" alt="">` : esc(initials(name || nm(id)))}</span>`; };
 const nm = (id) => (P.get(id) || {}).name || 'Ukendt';
 const areaName = (id) => (A.get(String(id)) || {}).name || '';
+/* Områdernes farver (Tims valg). De findes ud fra navnet, så et område beholder farven, hvis det får et lidt andet navn.
+   Et område, der ikke er på listen, får ingen farve. */
+const AREA_COLORS = [[/cowboy|asia/i, 'gul'], [/bagland/i, 'roed'], [/pirat|bonde/i, 'blaa']];
+const areaColor = (id) => { const n = areaName(id); return (AREA_COLORS.find(([re]) => re.test(n)) || [, ''])[1]; };
+const areaDot = (id) => { const c = areaColor(id); return c ? `<i class="ar-dot ar-${c}" aria-hidden="true"></i>` : ''; };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const lc = (s) => String(s || '').toLocaleLowerCase('da');
 /* Beløb, som folk skriver dem: "50", "50,00", "50,-", "1.000" og "1.000,00 kr.". Kun hele kroner, ellers NaN. */
@@ -125,6 +130,7 @@ async function load(opts = {}) {
   try {
     S = await withTimeout(api('app_state'), 20000);
     index();
+    trackStamps(); trackDebt();
     lastLoad = Date.now();
     updateBadge();
     if (!ui.give) ui.give = newDraft();
@@ -228,7 +234,7 @@ function calcLine(f) {
 }
 
 /* ---------- Routing ---------- */
-const TABS = ['hjem', 'giv', 'boeder', 'saldo', 'styring'];
+const TABS = ['hjem', 'giv', 'boeder', 'saldo', 'styring', 'guide'];
 function readHash() {
   const h = decodeURIComponent(location.hash.replace(/^#/, ''));
   const [tab, sub] = h.split('-');
@@ -250,12 +256,14 @@ function render() {
   if (!session) return renderAuth();
   if (!S) { appEl.innerHTML = `<div class="boot">${LOGO}<p class="boot-title">${APP_NAME}</p><p class="boot-sub">Henter&nbsp;…</p></div>`; return; }
   if (ui.tab === 'styring' && !hasRoles()) ui.tab = 'hjem';
-  const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewPeople, styring: viewAdmin };
+  const views = { hjem: viewHome, giv: viewGive, boeder: viewFines, saldo: viewPeople, styring: viewAdmin, guide: viewGuide };
   const restore = keepView();
   appEl.innerHTML = header() + `<main class="main" id="main">${views[ui.tab]()}</main>` + tabbar();
   restore();
   fixRows();
   fitNumbers(appEl);
+  playStamps(appEl);
+  if (!ui.openFine) celebrate();
   if (ui.openFine) {   // åbnet fra en notifikation: vis bøden
     const id = ui.openFine; ui.openFine = null;
     history.replaceState(null, '', '#boeder');
@@ -324,9 +332,9 @@ function header() {
 function tabbar() {
   const items = [['hjem', 'Hjem'], ['giv', 'Giv bøde'], ['boeder', 'Bøder'], ['saldo', 'Brugere']];
   if (hasRoles()) items.push(['styring', 'Styring']);
-  const badge = myTodo();
+  const badge = myTodo(), tab = ui.tab === 'guide' ? 'hjem' : ui.tab;   // guiden hører til Hjem
   return `<nav class="tabs" aria-label="Menu"><div class="tabs-in">${items.map(([k, l]) =>
-    `<a class="tab${ui.tab === k ? ' on' : ''}" href="#${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span>${k === 'styring' && badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('')}</div></nav>`;
+    `<a class="tab${tab === k ? ' on' : ''}" href="#${k}"${ui.tab === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span>${k === 'styring' && badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('')}</div></nav>`;
 }
 function renderMessage(title, text, withLogout) {
   appEl.innerHTML = `<div class="auth"><div class="auth-hero awning">${FLAGS}<h1>${APP_NAME}</h1></div><div class="auth-card">
@@ -495,7 +503,7 @@ function viewHome() {
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
   const myPays = S.payments.filter(x => x.user_id === me().id);
-  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todoCard}${boxOverview()}${rankTeaser()}${weekTeaser()}${tips.join('')}
+  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${guideTip()}${lateReminder()}${todoCard}${boxOverview()}${rankTeaser()}${weekTeaser()}${tips.join('')}
     <div class="folds">
     ${fold('mine', 'Mine bøder', mine.length ? `${mine.length}${toPay > 0 ? ` · ${kr(toPay)} mangler` : ''}` : '0',
       mine.length ? `<div class="list">${mine.slice(0, 5).map(f => fineCard(f)).join('')}</div>${mine.length > 5 ? `<a class="btn ghost block sm more-link" href="#boeder" data-act="filter-link" data-f="mig">Se alle ${mine.length}</a>` : ''}` : '<p class="empty">Du har ingen bøder. Endnu.</p>')}
@@ -503,6 +511,7 @@ function viewHome() {
       `<div class="list">${myProps.slice(0, 5).map(f => fineCard(f)).join('')}</div>${myProps.length > 5 ? `<a class="btn ghost block sm more-link" href="#boeder" data-act="filter-link" data-f="fra-mig">Se alle ${myProps.length}</a>` : ''}`) : ''}
     ${myPays.length ? fold('betalinger', 'Mine betalinger', String(myPays.length), `<div class="rows">${myPays.slice(0, 10).map(x => payRow(x, true)).join('')}</div>`) : ''}
     </div>
+    <a class="guide-link" href="#guide"><span class="ti" aria-hidden="true">📖</span><span class="grow"><b>Sådan virker appen</b><span>Guide til alt, du kan</span></span><span class="arrow" aria-hidden="true">›</span></a>
     <p class="foot-note">${APP_NAME} ${VERSION}</p>`;
 }
 /* Et kort på Hjem, man kan folde ud. Hvad der er foldet ud, huskes på telefonen. */
@@ -552,14 +561,95 @@ const PAY_STATUS = {
   withdrawn: ['Trukket tilbage', ''], cancelled: ['Fortrudt', '']
 };
 const METHOD = { mobilepay: 'MobilePay', kontant: 'Kontant', andet: 'Andet' };
-function payRow(x, own) {
+function payRow(x, own, pic) {
   const [label, cls] = PAY_STATUS[x.status] || ['', ''];
   const canWithdraw = own && x.status === 'reported';
   const note = x.handled_note || x.note;
-  return `<div class="row" style="cursor:default"><span class="grow"><span class="t">${own ? '' : esc(nm(x.user_id)) + ' · '}${kr(x.amount)}</span>
+  return `<div class="row" style="cursor:default">${pic ? avatar(x.user_id) : ''}<span class="grow"><span class="t">${own ? '' : esc(nm(x.user_id)) + ' · '}${kr(x.amount)}</span>
     <span class="s">${esc(METHOD[x.method] || '')} · ${esc(fmtWhen(x.created_at))}${note ? ' · ' + esc(note) : ''}</span>
     <span class="tag ${cls}">${label}</span></span>
     ${canWithdraw ? `<button class="btn ghost sm" data-act="withdraw-pay" data-id="${esc(x.id)}">Træk tilbage</button>` : ''}</div>`;
+}
+
+/* ---------- Stempler og konfetti ----------
+   Når en bøde har fået et nyt stempel, slår det ned på kortet, første gang man ser det. For ens egne bøder
+   husker telefonen det sidste stempel, man så, så det også virker, når det er sat, mens appen var lukket. */
+const stampLast = new Map(), stampNew = new Set(), stampHit = new Map();
+/* Selve stemplet. "hit" er, hvornår det slog ned: Bliver siden tegnet igen midt i bevægelsen, fortsætter den, hvor den var. */
+function stampTag(key, text, hit, id) {
+  const ms = hit ? Math.round(performance.now() - hit) : Infinity, isNew = stampNew.has(id), slam = !isNew && ms < 1000;
+  return `<span class="stamp ${key}${isNew ? ' new' : slam ? ' slam' : ''}"${slam ? ` style="animation-delay:-${ms}ms"` : ''}${id ? ` data-stamp="${esc(id)}"` : ''}>${text}</span>`;
+}
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ownStamps = () => { try { return JSON.parse(store.get('stamps-' + me().id) || 'null'); } catch { return null; } };
+function trackStamps() {
+  const saved = ownStamps(), own = {};
+  for (const f of S.fines) {
+    const id = String(f.id), now = fineState(f).stamp, mine = f.recipient_id === me().id;
+    const before = mine && saved ? saved[id] || 'ingen' : stampLast.get(id);
+    if (before && before !== now) stampNew.add(id); else if (mine) stampNew.delete(id);
+    stampLast.set(id, now);
+    if (mine) own[id] = stampNew.has(id) ? before : now;
+  }
+  store.set('stamps-' + me().id, JSON.stringify(own));
+}
+function stampSeen(id, stamp) {
+  stampNew.delete(id); stampLast.set(id, stamp);
+  const own = ownStamps();
+  if (own && own[id]) { own[id] = stamp; store.set('stamps-' + me().id, JSON.stringify(own)); }
+}
+const stampEye = 'IntersectionObserver' in window ? new IntersectionObserver((list) => {
+  for (const { isIntersecting, target } of list) {
+    if (!isIntersecting) continue;
+    stampEye.unobserve(target); stampSeen(target.dataset.stamp, target.textContent);
+    stampHit.set(target.dataset.stamp, performance.now()); target.classList.add('slam');
+  }
+}, { threshold: .9, rootMargin: '0px 0px -70px 0px' }) : null;   // ikke bag menuen i bunden
+const playStamps = (root) => { if (stampEye) $$('.stamp.new', root).forEach(el => stampEye.observe(el)); };
+/* Bøden i et åbent ark får sit nye stempel, før arket lukker. */
+async function stampSheet(id, key, text) {
+  const el = $('.sheet .slip .stamp', sheetEl);
+  if (!el) return;
+  stampSeen(String(id), text);
+  el.className = `stamp ${key} slam`; el.textContent = text;
+  if (calm()) return;
+  el.scrollIntoView({ block: 'nearest' });
+  await new Promise(r => setTimeout(r, 750));
+}
+/* Gældfri: man skyldte noget, har betalt siden, og skylder nu ikke mere. Er bøden bare slettet eller sat på pause, er der ingen fest. */
+function trackDebt() {
+  const p = mePerson(), key = 'debt-' + me().id, was = store.get(key);
+  ui.party = false;
+  if ((p.balance || 0) > 0) return store.set(key, String(p.paid || 0));
+  if (!was || myFrozen()) return;
+  if ((p.paid || 0) > Number(was)) ui.party = true; else store.set(key, '');
+}
+function celebrate() {
+  if (!ui.party || !S || !sheetEl.hidden || document.visibilityState !== 'visible') return;
+  ui.party = false; store.set('debt-' + me().id, '');
+  toast('Du er gældfri! 🎉');
+  if (!calm()) confetti();
+}
+function confetti() {
+  const cv = document.createElement('canvas'), g = cv.getContext('2d'), d = Math.min(2, window.devicePixelRatio || 1);
+  const W = window.innerWidth, H = window.innerHeight, R = Math.random, colors = ['#ffcc00', '#70cc3a', '#d93a26', '#1d8fd1', '#ffffff'];
+  cv.className = 'confetti'; cv.setAttribute('aria-hidden', 'true'); cv.width = W * d; cv.height = H * d; g.scale(d, d);
+  document.body.appendChild(cv);
+  const bits = Array.from({ length: 140 }, (_, i) => {   // to kanoner, én i hver side
+    const side = i % 2 ? 1 : -1;
+    return { x: side > 0 ? -8 : W + 8, y: H * .7, vx: side * W * (.15 + R() * .95), vy: -H * (.55 + R() * .75), a: R() * 6, spin: (R() - .5) * 14, w: 6 + R() * 5, h: 9 + R() * 6, c: colors[i % 5] };
+  });
+  const LAST = 3200, t0 = performance.now();
+  let prev = t0;
+  requestAnimationFrame(function frame(t) {
+    const dt = Math.min(.05, Math.max(0, t - prev) / 1000), age = t - t0; prev = t;
+    g.clearRect(0, 0, W, H); g.globalAlpha = Math.min(1, Math.max(0, (LAST - age) / 600));
+    for (const b of bits) {
+      b.vy += H * 1.5 * dt; b.vx *= 1 - 1.1 * dt; b.vy = Math.min(b.vy, H * .42); b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.spin * dt;
+      g.save(); g.translate(b.x, b.y); g.rotate(b.a); g.scale(1, Math.cos(b.a * 1.7)); g.fillStyle = b.c; g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); g.restore();
+    }
+    if (age < LAST) requestAnimationFrame(frame); else cv.remove();
+  });
 }
 
 /* ---------- Bødekort ---------- */
@@ -646,9 +736,10 @@ function fineCard(f, opts = {}) {
   const note = full ? [decided, esc(st.text)].filter(Boolean).join(' · ') : esc(st.text);
   const foot = (tap ? socialBar(f) : '') + (links.length ? `<span class="slip-links">${links.join('')}</span>` : '');
   return `<article class="slip st-${st.key}${tap ? ' tap' : ''}" data-s="${esc(search)}"${tap ? ` data-act="open-fine" data-id="${esc(f.id)}"` : ''}>
+    <span class="stub" aria-hidden="true">${avatar(f.recipient_id)}</span>
     <div class="slip-head"><div class="slip-main"><div class="slip-who">${esc(nm(f.recipient_id))} <span class="muted">fik</span></div>
       <h3 class="slip-title">${esc(f.title)}</h3>${calc ? `<p class="slip-calc">${esc(calc)}</p>` : ''}</div>
-      <div class="slip-side"><div class="slip-amt">${kr(f.amount)}</div><span class="stamp ${st.key}">${st.stamp}</span></div></div>
+      <div class="slip-side"><div class="slip-amt">${kr(f.amount)}</div>${stampTag(st.key, st.stamp, stampHit.get(String(f.id)), String(f.id))}</div></div>
     ${f.reason ? `<p class="slip-reason">${esc(f.reason)}</p>` : ''}
     <p class="slip-meta">${given}${happened}</p>
     ${note || (full && f.decision_note) ? `<p class="slip-note">${note}${full && f.decision_note ? `${note ? '<br>' : ''}Note: ${esc(f.decision_note)}` : ''}</p>` : ''}
@@ -713,7 +804,8 @@ function draftAmount() {
 function viewGive() {
   if (ui.giveDone) {
     const d = ui.giveDone;
-    return `<div class="done ticket-cut"><h2>${d.approved ? (d.n > 1 ? 'Bøderne er givet' : 'Bøden er givet') : (d.n > 1 ? 'Forslagene er sendt' : 'Forslaget er sendt')}</h2>
+    if (!d.hit) d.hit = performance.now();   // stemplet slår kun ned første gang
+    return `<div class="done ticket-cut"><p class="done-stamp">${stampTag(d.approved ? 'approved' : 'pending', d.approved ? 'Godkendt' : 'Afventer', d.hit)}</p><h2>${d.approved ? (d.n > 1 ? 'Bøderne er givet' : 'Bøden er givet') : (d.n > 1 ? 'Forslagene er sendt' : 'Forslaget er sendt')}</h2>
       <p>${esc(d.name)} · ${esc(d.title)} · ${kr(d.amount)}${d.n > 1 ? ' hver' : ''}</p>
       <p class="small" style="margin-top:6px">${d.approved ? 'Den er godkendt med det samme.' : 'Bøderådet skal godkende den, før den tæller.'}</p>
       ${undoLeft() > 0 ? `<button class="btn danger block undo-btn" data-act="give-undo">Fortryd (${undoLeft()})</button>` : ''}
@@ -867,7 +959,7 @@ function viewSaldo() {
   const areas = (S.areas || []).filter(a => a.active);
   return `<h1 class="page-title">Brugere</h1><p class="lead">Hvad hver enkelt skylder, hvor meget de har betalt i alt, og hvilken rolle de har. Tryk på en person for at se deres bøder og betalinger.</p>
     <div class="stats"><div class="stat"><span>Skylder i alt</span><b>${kr(sum('balance'))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(sum('paid'))}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(sum('fined'))}</b></div></div>
-    ${areas.length ? `<div class="chips"><button class="chip${ui.saldoArea === 'alle' ? ' on' : ''}" data-act="saldo-area" data-a="alle">Alle</button>${areas.map(a => `<button class="chip${ui.saldoArea === String(a.id) ? ' on' : ''}" data-act="saldo-area" data-a="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>` : ''}
+    ${areas.length ? `<div class="chips"><button class="chip${ui.saldoArea === 'alle' ? ' on' : ''}" data-act="saldo-area" data-a="alle">Alle</button>${areas.map(a => `<button class="chip${ui.saldoArea === String(a.id) ? ' on' : ''}" data-act="saldo-area" data-a="${esc(a.id)}">${areaDot(a.id)}${esc(a.name)}</button>`).join('')}</div>` : ''}
     <input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#saldo-list" aria-label="Søg efter navn">
     ${shown.length ? `<div class="rows" id="saldo-list">${shown.map(p => `<button class="row" data-act="person" data-id="${esc(p.id)}" data-s="${esc(lc(p.name))}">
       ${avatar(p.id, p.name)}<span class="grow"><span class="t">${esc(p.name)}${p.active ? '' : ' <span class="tag">Stoppet</span>'}</span>
@@ -910,6 +1002,9 @@ const nBoeder = (n) => `${n} ${n === 1 ? 'bøde' : 'bøder'}`;
 /* Ranglister vises to gange: efter antal bøder og efter kroner (Tims ønske: antal først). */
 const RANK_TOP = 5; // Tim: kun top 5 (plus en selv, hvis man er længere nede)
 const byN = (rows) => rows.slice().sort((a, b) => (b.n - a.n) || (b.sum - a.sum));
+/* Bødekongen er den samme på Hjem, på Ranglisten, i trofæerne og i månedens besked (025):
+   flest bøder. Har to lige mange, er det den med flest kroner. */
+const kingsOf = (fines) => byN(tally(fines, f => f.recipient_id).sort((a, b) => coll.compare(nm(a.k), nm(b.k))));
 const rankRight = (r, c) => c ? `<span class="num">${r.n}</span><span class="s">${r.n === 1 ? 'bøde' : 'bøder'}</span>` : `<span class="num">${kr(r.sum)}</span>`;
 function periodChips() {
   return `<div class="chips">${PERIODS.map(([k, l]) => `<button class="chip${ui.statPeriod === k ? ' on' : ''}" data-act="stat-period" data-p="${k}">${l}</button>`).join('')}</div>`;
@@ -920,15 +1015,25 @@ function viewPeople() {
   const body = { '': viewSaldo, rangliste: viewRank, statistik: viewStats }[ui.sub]();
   return `<nav class="subnav" aria-label="Brugere">${subs.map(([k, l]) => `<a class="chip${ui.sub === k ? ' on' : ''}" href="#saldo${k ? '-' + k : ''}">${l}</a>`).join('')}</nav>${body}`;
 }
-function rankList(rows, mine, label, c) {
+function rankList(rows, mine, label, c, from = 0) {
   if (!rows.length) return '<p class="empty">Ingen bøder i perioden endnu.</p>';
   if (c) rows = byN(rows);
-  const val = (r) => c ? r.n : r.sum, max = val(rows[0]), top = rows.slice(0, RANK_TOP);
+  const val = (r) => c ? r.n : r.sum, max = val(rows[0]), top = rows.slice(from, RANK_TOP);
   const meIdx = rows.findIndex(r => r.k === mine);
   const row = (r, i) => `<button class="row rank${r.k === mine ? ' me' : ''}" data-act="person" data-id="${esc(r.k)}">${rankNo(i)}${avatar(r.k)}
     <span class="grow"><span class="t">${esc(nm(r.k))}${i === 0 && label ? ` <span class="tag sun">${esc(label)}</span>` : ''}</span><span class="s">${c ? kr(r.sum) : nBoeder(r.n)}</span>${meter(val(r), max)}</span>
     <span class="r">${rankRight(r, c)}</span></button>`;
-  return `<div class="rows">${top.map(row).join('')}${meIdx >= RANK_TOP ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
+  return `<div class="rows${from ? ' rest' : ''}">${top.map((r, i) => row(r, i + from)).join('')}${meIdx >= RANK_TOP ? `<div class="row gap">…</div>${row(rows[meIdx], meIdx)}` : ''}</div>`;
+}
+/* Podiet: de tre med flest bøder. Nr. 4 og 5 (og en selv) står i listen under. */
+const shortName = (n) => { const w = String(n).split(/\s+/).filter(Boolean); return w.length > 1 ? `${w[0]} ${w[w.length - 1][0]}.` : n; };
+function podium(rows, mine, label) {
+  if (rows.length < 3) return rankList(rows, mine, label, true);
+  const col = (r, i) => `<button class="pod p${i + 1}" data-act="person" data-id="${esc(r.k)}" aria-label="${esc(`Nr. ${i + 1}: ${nm(r.k)}, ${nBoeder(r.n)}, ${kr(r.sum)}`)}">
+      <span class="pod-av">${avatar(r.k, nm(r.k), 'av big')}${i === 0 ? `<span class="crown" aria-hidden="true">${CROWN}</span>` : ''}</span>
+      <span class="pod-n">${esc(shortName(nm(r.k)))}${r.k === mine ? ' <em>(dig)</em>' : ''}</span>
+      <span class="pod-b"><b>${i + 1}</b><span>${nBoeder(r.n)}</span><small>${kr(r.sum)}</small>${i === 0 ? `<small class="pod-l">${esc(label)}</small>` : ''}</span></button>`;
+  return `<div class="podium">${rows.slice(0, 3).map(col).join('')}</div>${rows.length > 3 ? rankList(rows, mine, '', true, 3) : ''}`;
 }
 function viewRank() {
   const fines = statFines();
@@ -937,8 +1042,8 @@ function viewRank() {
   const label = ui.statPeriod === 'maaned' || ui.statPeriod === 'sidste' ? 'Månedens bødekonge' : 'Bødekonge';
   return `<h1 class="page-title">Rangliste</h1><p class="lead">Hvem har fået flest bøder, og hvem deler flest ud? Kun godkendte bøder tæller.</p>
     ${periodChips()}
-    <section class="sec rank-n" id="kings-n"><div class="sec-h"><h2>Flest bøder, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, '', true)}</section>
-    <section class="sec" id="kings-kr"><div class="sec-h"><h2>Flest kroner i bøder, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, label, false)}</section>
+    <section class="sec rank-n" id="kings-n"><div class="sec-h"><h2>Flest bøder, ${esc(periodLabel(ui.statPeriod))}</h2></div>${podium(kingsOf(fines), me().id, label)}</section>
+    <section class="sec" id="kings-kr"><div class="sec-h"><h2>Flest kroner i bøder, ${esc(periodLabel(ui.statPeriod))}</h2></div>${rankList(kings, me().id, '', false)}</section>
     <section class="sec rank-n" id="givers-n"><div class="sec-h"><h2>Flest bøder givet ud</h2></div><p class="small muted">Bøder givet til andre, som rådet har godkendt. Automatiske bøder tæller ikke.</p>${rankList(givers, me().id, 'Mest streng', true)}</section>
     <section class="sec" id="givers-kr"><div class="sec-h"><h2>Flest kroner givet ud</h2></div>${rankList(givers, me().id, '', false)}</section>
     ${streakRank()}`;
@@ -980,17 +1085,17 @@ function viewStats() {
     <section class="sec rank-n" id="types-n"><div class="sec-h"><h2>Mest givne bøder</h2></div>${typeRows(byN(types), true)}</section>
     <section class="sec" id="types-kr"><div class="sec-h"><h2>Bøder der har kostet mest</h2></div>${typeRows(types, false)}</section>
     ${areas.length ? `<section class="sec"><div class="sec-h"><h2>Områder</h2></div><p class="small muted">Bøder til folk i hvert område. "Pr. person" gør det fair, når områderne har forskelligt antal folk.</p>
-      <div class="rows">${areas.map((x, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${esc(x.a.name)}</span><span class="s">${nBoeder(x.n)} · ${x.members} ${x.members === 1 ? 'person' : 'personer'} · ${kr(x.per)} pr. person</span>${meter(x.sum, areaMax)}</span><span class="r"><span class="num">${kr(x.sum)}</span></span></div>`).join('')}</div></section>` : ''}
+      <div class="rows">${areas.map((x, i) => `<div class="row rank">${rankNo(i)}<span class="grow"><span class="t">${areaDot(x.a.id)}${esc(x.a.name)}</span><span class="s">${nBoeder(x.n)} · ${x.members} ${x.members === 1 ? 'person' : 'personer'} · ${kr(x.per)} pr. person</span>${meter(x.sum, areaMax)}</span><span class="r"><span class="num">${kr(x.sum)}</span></span></div>`).join('')}</div></section>` : ''}
     ${months.length > 1 ? `<section class="sec"><div class="sec-h"><h2>Måned for måned i ${y}</h2></div>
       <div class="rows">${months.map(x => `<div class="row month"><span class="mname">${MONTHS[x.m].slice(0, 3)}.</span><span class="grow">${meter(x.sum, monthMax)}<span class="s">${nBoeder(x.n)}</span></span><span class="r"><span class="num">${kr(x.sum)}</span></span></div>`).join('')}</div></section>` : ''}`;
 }
 /* Lille kort på Hjem: månedens bødekonge. */
 function rankTeaser() {
-  const kings = tally(statFines('maaned'), f => f.recipient_id);
+  const kings = kingsOf(statFines('maaned'));
   if (!kings.length) return '';
   const k = kings[0], mine = kings.findIndex(r => r.k === me().id);
   return `<section class="sec"><div class="sec-h"><h2>Månedens bødekonge</h2><a href="#saldo-rangliste">Se ranglisten</a></div>
-    <a class="king" href="#saldo-rangliste"><span class="king-av">${avatar(k.k, nm(k.k), "av big")}<span class="crown" aria-hidden="true">${CROWN}</span></span><span class="grow"><b>${esc(nm(k.k))}</b><span class="s">${nBoeder(k.n)} i ${MONTHS[new Date().getMonth()]}${mine > 0 ? ` · du er nr. ${mine + 1}` : mine === 0 ? ' · det er dig' : ''}</span></span><span class="num">${kr(k.sum)}</span></a></section>`;
+    <a class="king" href="#saldo-rangliste"><span class="king-av">${avatar(k.k, nm(k.k), "av big")}<span class="crown" aria-hidden="true">${CROWN}</span></span><span class="grow"><b>${esc(nm(k.k))}</b><span class="s">${kr(k.sum)} i ${MONTHS[new Date().getMonth()]}${mine > 0 ? ` · du er nr. ${mine + 1}` : mine === 0 ? ' · det er dig' : ''}</span></span><span class="r"><span class="num">${k.n}</span><span class="s">${k.n === 1 ? 'bøde' : 'bøder'}</span></span></a></section>`;
 }
 /* Ugens bøde: den godkendte bøde fra denne uge (mandag-søndag) med flest reaktioner.
    Mandag kl. 9 får alle besked om sidste uges vinder; indtil der er reaktioner i den nye uge, vises den. */
@@ -1043,6 +1148,114 @@ function streakBroken(id) {
 }
 const CROWN = '<svg viewBox="0 0 24 24"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="#ffcc00" stroke="#002f63" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="15" r="1.6" fill="#d93a26"/></svg>';
 
+/* ---------- Guide ----------
+   Hvad en almindelig bruger kan i appen (Tims ønske). Det, som kun bøderåd, ældsteråd, kasserer og admin kan, er ikke med.
+   Beløb, navne og områder hentes fra appens egne data, så guiden passer, når de bliver ændret.
+   Husk at rette guiden, når en funktion eller en knap ændres. */
+const guideOpen = new Set();
+const GUIDE_NEW = 14;   // så mange dage viser Hjem guiden øverst til nye brugere
+function guideTip() {
+  const p = mePerson();
+  if (store.get('tip-guide') === 'luk' || !p.created_at || Date.now() - Date.parse(p.created_at) > GUIDE_NEW * 86400000) return '';
+  return `<div class="tip"><h3>Er du ny i bødekassen?</h3><p class="small">Se, hvordan du giver bøder, betaler og gør indsigelse.</p>
+    <div class="btn-row"><a class="btn primary sm" href="#guide">Åbn guiden</a><button class="linkbtn" data-act="tip-guide-close">Luk</button></div></div>`;
+}
+function guideTopics() {
+  const s = S.settings, typeOf = (id) => S.fine_types.find(t => String(t.id) === String(id));
+  const steps = (a) => `<ol class="steps">${a.map(x => `<li>${x}</li>`).join('')}</ol>`;
+  const p = (...a) => a.filter(Boolean).map(x => `<p>${x}</p>`).join('');
+  const names = (key) => { const l = activePeople().filter(x => x[key]).map(x => esc(x.name)); return l.length ? listNames(l) : 'ikke valgt endnu'; };
+  const stampRow = (list, text) => `<div class="g-stamp"><span>${list.map(([k, t]) => stampTag(k, t)).join('')}</span><p>${text}</p></div>`;
+  const areas = (S.areas || []).filter(a => a.active && areaColor(a.id));
+  const late = s.late_fee_enabled && typeOf(s.late_fee_type_id), artig = s.artig_enabled && typeOf(s.artig_type_id);
+  const box = s.box ? ` <b>${esc(s.box)}</b>` : '';
+  const cash = activePeople().filter(x => x.is_cashier).length > 1 ? 'en af kassererne' : 'kassereren';
+  const onHome = isStandalone();
+  return [
+    ['Kom i gang', [
+      ['forside', '🏠', 'Forsiden', p(
+        'Billetten øverst viser, hvor meget du skylder.',
+        '<b>Venter på dig</b> viser, hvad du mangler at gøre. Det samme tal står på app-ikonet, hvis din telefon kan vise tal på ikoner.',
+        '<b>Bødekassen</b> viser, hvor mange penge der er i kassen, og hvor meget der mangler at blive betalt.',
+        'Nederst kan du folde <b>Mine bøder</b>, <b>Bøder jeg har givet</b> og <b>Mine betalinger</b> ud.')],
+      ['ikon', '📱', 'Læg appen på hjemmeskærmen', onHome ? p('Det har du gjort på denne telefon. Så åbner bødekassen som en rigtig app.')
+        : p('Så åbner bødekassen som en rigtig app.') + (isIOS() ? p('Tryk på knappen, så viser appen dig trinene.') + '<button class="btn ghost sm" data-act="ios-guide">Vis mig hvordan</button>'
+          : p('<b>Android:</b> Tryk på ⋮ i Chrome, og vælg "Føj til startskærm" (eller "Installér app").', `<b>iPhone:</b> Åbn siden i Safari, tryk på Del ${SHARE_ICON}, og vælg "Føj til hjemmeskærm". Slå "Åbn som webapp" til, hvis du kan se den.`))],
+      ['besked', '🔔', 'Få besked på telefonen', p(
+        'Slå notifikationer til under <b>Min profil</b>. Der kan du også vælge, hvad du vil have besked om, fx nye bøder, kommentarer eller når nogen nævner dig.',
+        !onHome && 'På iPhone skal appen først ligge på hjemmeskærmen.') + '<button class="btn ghost sm" data-act="profile">Åbn Min profil</button>']]],
+    ['Bøder', [
+      ['giv', '🎟️', 'Giv en bøde', steps([
+        'Tryk på <b>Giv bøde</b> i menuen, og vælg, hvem der skal have den. Skal flere have den samme bøde, så vælg "+ Tilføj en person mere".',
+        'Vælg en bøde på bødelisten. Uret viser dem, du har brugt senest.',
+        'Vælg antal, fx hvor mange minutter eller ting det gælder. Du kan også skrive et andet beløb.',
+        'Skriv, hvad der skete, hvis du vil, og ret datoen, hvis det ikke var i dag.',
+        'Tryk på <b>Send forslag til bøderådet</b>. Bøden tæller først, når bøderådet har godkendt den.']) + p(
+        `<b>Fortrudt?</b> Tryk på <b>Fortryd</b> inden for ${UNDO_SECS} sekunder. Så længe bøden afventer, kan du også trykke på <b>Ret</b> eller <b>Træk tilbage</b> på den.`,
+        `Alle kan se, hvem der gav bøden.${s.allow_self_fine ? ' Du må også gerne give dig selv en bøde.' : ''}`)],
+      ['stempler', '🔖', 'Hvad betyder stemplerne?', `<div class="g-stamps">${
+        stampRow([['pending', 'Afventer']], 'Bøderådet har ikke taget stilling endnu. Bøden tæller ikke med.')
+        + stampRow([['approved', 'Godkendt']], 'Bøden gælder og skal betales.')
+        + stampRow([['paid', 'Betalt']], 'Bøden er betalt, og kassereren har fået pengene.')
+        + stampRow([['objection', 'Indsigelse']], 'Ældsterådet ser på bøden. Den er sat på pause så længe.')
+        + stampRow([['rejected', 'Afvist']], 'Bøderådet sagde nej til bøden. Den skal ikke betales.')
+        + stampRow([['withdrawn', 'Trukket tilbage']], 'Den, der foreslog bøden, har fortrudt.')
+        + stampRow([['deleted', 'Slettet'], ['annulled', 'Annulleret']], 'Bøden var godkendt, men er fjernet igen. Den skal ikke betales.')}</div>`],
+      ['find', '🔎', 'Find en bøde', p(
+        'Under <b>Bøder</b> kan alle se alle bøder. Søg efter et navn, en bøde eller et ord.',
+        'Tryk på <b>Filtre</b> for fx kun at se dine egne bøder, én kollega, én slags bøde eller en bestemt periode.',
+        'Tryk på en bøde for at se, hvem der godkendte den, og hvad kollegerne har skrevet.')],
+      ['reager', '😂', 'Reaktioner og kommentarer', p(
+        `Tryk på en bøde, og vælg en emoji: ${EMOJI.join(' ')}. Du kan vælge flere. Tryk på den igen for at fjerne den.`,
+        'Du kan også skrive en kommentar. Skriv <b>@</b> og et navn for at nævne en kollega. Alle kan læse kommentarerne, og du kan fjerne dine egne.',
+        'Bøden med flest reaktioner bliver <b>Ugens bøde</b>. Den står på Hjem.')],
+      ['indsigelse', '⚖️', 'Er bøden forkert? Gør indsigelse', steps([
+        'Find din bøde, og tryk på <b>Gør indsigelse</b>. Det kan du, når bøden er godkendt.',
+        'Skriv, hvorfor bøden er forkert.',
+        'Ældsterådet afgør sagen. Imens skal du ikke betale bøden.']) + p(
+        '<b>Får du medhold</b>, bliver bøden slettet.',
+        '<b>Får du ikke medhold</b>, bliver bøden dobbelt så dyr.',
+        'Du kan kun gøre indsigelse én gang mod hver bøde. Du kan trække indsigelsen tilbage, indtil ældsterådet har afgjort den.')]]],
+    ['Betaling', [
+      ['betal', '💸', 'Betal dine bøder', steps([
+        'Tryk på <b>Betal</b> på Hjem. Du kan også betale en enkelt bøde på selve bøden.',
+        s.link ? `Tryk på <b>Åbn MobilePay</b>, og betal til boksen${box}.` : `Åbn MobilePay, vælg Box, og betal til boksen${box}.`,
+        'Skriv den tekst i MobilePay-beskeden, som appen viser. Så kan kassereren se, at det er dig.',
+        'Gå tilbage til appen, og tryk på <b>Jeg har betalt</b>.',
+        `Når ${cash} har set pengene, får bøden stemplet Betalt.`]) + p(
+        'Pengene går altid til dine ældste bøder først. Betaler du for meget, har du penge til gode til næste gang.',
+        'Har du meldt noget forkert? Fold <b>Mine betalinger</b> ud på Hjem, og tryk på <b>Træk tilbage</b>. Det kan du, indtil betalingen er tjekket.',
+        `<b>Kontant:</b> Giv pengene til ${cash}, som skriver det ind i appen.`)],
+      late || artig ? ['den1', '📅', 'Bøder, der kommer af sig selv', p(
+        late && `<b>${esc(late.title)}: ${kr(late.amount)}</b><br>Den får du, hvis du skylder penge den 1. i måneden. Har du betalt og trykket på <b>Jeg har betalt</b> inden da, slipper du.`,
+        artig && `<b>${esc(artig.title)}: ${kr(artig.amount)}</b><br>Den får du den 1., hvis du ikke har fået en eneste bøde af kollegerne i hele måneden før.`,
+        s.season_paused && 'Lige nu er der sæsonpause, så de kommer ikke, før sæsonen starter.')] : null]],
+    ['Kolleger og tal', [
+      ['brugere', '👥', 'Se, hvordan det går de andre', p(
+        'Under <b>Brugere</b> kan du se, hvad alle skylder, og hvad de har betalt.',
+        'Tryk på en kollega for at se bøder, trofæer, og hvor længe kollegaen har været bødefri. Du kan også give en bøde derfra.')],
+      ['rangliste', '👑', 'Rangliste og statistik', p(
+        'Under <b>Brugere</b> og <b>Rangliste</b> står de tre med flest bøder på podiet. Nr. 1 i denne måned er <b>Månedens bødekonge</b> og står også på Hjem. Har to lige mange bøder, vinder den med flest kroner.',
+        'Under <b>Statistik</b> kan du se, hvilke bøder der bliver givet mest, og hvordan områderne klarer sig.')],
+      areas.length ? ['farver', '🎨', 'Farverne om billederne', `<p>Farven viser, hvilket område man hører til.</p><ul class="g-areas">${areas.map(a => `<li>${areaDot(a.id)}${esc(a.name)}</li>`).join('')}</ul>`] : null,
+      ['roller', '🧑‍⚖️', 'Hvem gør hvad?', `<dl class="g-roles">
+        <dt>Bøderådet</dt><dd>Godkender og afviser bøder.<span>${names('is_council')}</span></dd>
+        <dt>Ældsterådet</dt><dd>Afgør indsigelser.<span>${names('is_elder')}</span></dd>
+        <dt>Kasserer</dt><dd>Tjekker, at pengene er kommet.<span>${names('is_cashier')}</span></dd>
+        <dt>Administrator</dt><dd>Styrer brugere og regler, og hjælper dig, hvis du har glemt din kode.<span>${names('is_admin')}</span></dd></dl>`]]],
+    ['Dig selv', [
+      ['profil', '🙂', 'Min profil', p(
+        'Tryk på den runde knap øverst til højre på Hjem.',
+        'Her kan du vælge profilbillede, skifte navn og kode, vælge lyst eller mørkt udseende og bestemme, hvad du får besked om.') + '<button class="btn ghost sm" data-act="profile">Åbn Min profil</button>']]]
+  ].map(([h, list]) => [h, list.filter(Boolean)]).filter(([, list]) => list.length);
+}
+function viewGuide() {
+  store.set('tip-guide', 'luk');
+  return `<a class="back" href="#hjem">‹ Hjem</a><h1 class="page-title">Sådan virker appen</h1><p class="lead">Tryk på det, du vil vide mere om.</p>
+    ${guideTopics().map(([h, list]) => `<section class="sec"><div class="sec-h"><h2>${h}</h2></div><div class="folds guide">${list.map(([k, icon, title, body]) =>
+    `<details class="fold" data-guide="${k}"${guideOpen.has(k) ? ' open' : ''}><summary><span class="ti" aria-hidden="true">${icon}</span><h3>${title}</h3><span class="chev" aria-hidden="true"></span></summary><div class="fold-b g-b">${body}</div></details>`).join('')}</div></section>`).join('')}`;
+}
+
 /* ---------- Styring ---------- */
 function adminSubs() {
   const subs = [];
@@ -1091,12 +1304,12 @@ function viewCash() {
     <button class="btn primary block" data-act="register-pay">Registrér en betaling</button>
     <section class="sec"><div class="sec-h"><h2>Skal bekræftes (${waiting.length})</h2></div>
       ${waiting.length > 1 ? `<button class="btn ok block confirm-all" data-act="confirm-all">Godkend alle ${waiting.length} (${kr(wait)})</button>` : ''}
-      ${waiting.length ? `<div class="rows">${waiting.map(x => `<div class="row" style="cursor:default"><span class="av">${esc(initials(nm(x.user_id)))}</span>
+      ${waiting.length ? `<div class="rows">${waiting.map(x => `<div class="row" style="cursor:default">${avatar(x.user_id)}
         <span class="grow"><span class="t">${esc(nm(x.user_id))} · ${kr(x.amount)}</span><span class="s">${esc(fmtWhen(x.created_at))}${x.note ? ' · ' + esc(x.note) : ''}</span></span>
         <button class="btn ok sm" data-act="handle-pay" data-id="${esc(x.id)}">Tjek</button></div>`).join('')}</div>`
       : '<p class="empty">Ingen betalinger venter.</p>'}</section>
     ${boxCheck()}
-    ${handled.length ? `<section class="sec"><div class="sec-h"><h2>Seneste betalinger</h2></div><div class="rows">${handled.map(x => payRow(x, false)).join('')}</div>
+    ${handled.length ? `<section class="sec"><div class="sec-h"><h2>Seneste betalinger</h2></div><div class="rows">${handled.map(x => payRow(x, false, true)).join('')}</div>
       <p class="small muted" style="margin-top:8px">Tryk på en person under Brugere for at se alle deres betalinger eller fortryde en.</p></section>` : ''}`;
 }
 /* Afstemning: hvad burde der stå i MobilePay Box? Bekræftede MobilePay-betalinger (+ de meldte, hvis de er kommet). */
@@ -1133,7 +1346,7 @@ function boxCheck() {
 function sheetConfirmAll() {
   const w = S.payments.filter(x => x.status === 'reported'), b = boxNumbers();
   openSheet('confirm-all', 'Godkend alle betalinger', `<p>Passer det med MobilePay Box? Når de ${w.length} betalinger er godkendt, burde der stå <b>${kr(b.expected)}</b> i boksen i alt.</p>
-    <div class="rows" style="margin-top:12px">${w.map(x => `<div class="row" style="cursor:default"><span class="grow"><span class="t">${esc(nm(x.user_id))}</span><span class="s">${esc(fmtWhen(x.created_at))}</span></span><span class="r num">${kr(x.amount)}</span></div>`).join('')}</div>
+    <div class="rows" style="margin-top:12px">${w.map(x => `<div class="row" style="cursor:default">${avatar(x.user_id)}<span class="grow"><span class="t">${esc(nm(x.user_id))}</span><span class="s">${esc(fmtWhen(x.created_at))}</span></span><span class="r num">${kr(x.amount)}</span></div>`).join('')}</div>
     <p class="err" hidden></p><button class="btn ok block" style="margin-top:14px" data-act="confirm-all-go">Godkend alle ${w.length} (${kr(b.reported)})</button>`);
 }
 function viewUsers() {
@@ -1145,7 +1358,7 @@ function viewUsers() {
     <section class="sec"><div class="sec-h"><h2>Alle (${S.people.length})</h2></div>
     <input class="inp search" type="search" placeholder="Søg efter navn" data-filter="#user-list" aria-label="Søg efter navn">
     <div class="rows" id="user-list">${S.people.map(p => `<button class="row" data-act="person" data-id="${esc(p.id)}" data-s="${esc(lc(p.name + ' ' + (p.email || '')))}">
-      <span class="av">${esc(initials(p.name))}</span><span class="grow"><span class="t">${esc(p.name)}</span><span class="s">${esc(p.email || '')}</span>
+      ${avatar(p.id, p.name)}<span class="grow"><span class="t">${esc(p.name)}</span><span class="s">${esc(p.email || '')}</span>
       <span>${roleTags(p)}${p.area_id ? `<span class="tag">${esc(areaName(p.area_id))}</span>` : '<span class="tag amber">Intet område</span>'}${p.active ? '' : '<span class="tag red">Deaktiveret</span>'}</span></span></button>`).join('')}</div></section>`;
 }
 function roleTags(p) {
@@ -1600,6 +1813,7 @@ function openSheet(kind, title, body) {
   sheetEl.hidden = false;
   document.body.classList.add('noscroll');
   fitNumbers(sheetEl);
+  playStamps(sheetEl);
   const first = $('.sheet-body input:not([type=hidden]), .sheet-body textarea, .sheet-body select', sheetEl);
   if (first && !first.readOnly && window.matchMedia('(pointer:fine)').matches) first.focus(); else $('.x', sheetEl).focus();
 }
@@ -1609,6 +1823,7 @@ function closeSheet(silent) {
   sheetEl.hidden = true; sheetEl.innerHTML = ''; ui.sheetKind = '';
   document.body.classList.remove('noscroll');
   if (!silent && dirty) render();
+  if (!silent) celebrate();
   if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
 }
 const sheetErr = (msg) => { const el = $('.sheet .err', sheetEl); if (el) { el.textContent = msg; el.hidden = !msg; } else toast(msg, 'err'); };
@@ -1715,7 +1930,7 @@ function sheetFine(f, focus) {
       <div class="rx-pick" role="group" aria-label="Reagér på bøden">${EMOJI.map(e => { const c = rx.filter(r => r.emoji === e).length; return `<button class="rx big${mine.has(e) ? ' on' : ''}" data-act="react" data-id="${esc(f.id)}" data-e="${e}" aria-pressed="${mine.has(e)}">${e}${c ? ` <b>${c}</b>` : ''}</button>`; }).join('')}</div>
       ${who.length ? `<p class="small muted" style="margin-top:8px">${who.map(([e, l]) => `${e} ${esc(l.join(', '))}`).join(' · ')}</p>` : ''}</section>
     <section class="sec" id="cmts"><h3 class="mini-h">Kommentarer${cm.length ? ` (${cm.length})` : ''}</h3>
-      ${cm.length ? `<div class="cmts">${cm.map(c => `<div class="cmt"><span class="av">${esc(initials(nm(c.user_id)))}</span><div class="grow"><p class="cmt-h"><b>${esc(nm(c.user_id))}</b> <span class="muted">${esc(fmtWhen(c.created_at))}</span></p><p class="cmt-b">${withMentions(c.body)}</p></div>${c.user_id === me().id || me().is_admin ? `<button class="linkbtn small" data-act="hide-comment" data-id="${esc(c.id)}" data-f="${esc(f.id)}">Fjern</button>` : ''}</div>`).join('')}</div>` : '<p class="muted small">Ingen kommentarer endnu.</p>'}
+      ${cm.length ? `<div class="cmts">${cm.map(c => `<div class="cmt">${avatar(c.user_id)}<div class="grow"><p class="cmt-h"><b>${esc(nm(c.user_id))}</b> <span class="muted">${esc(fmtWhen(c.created_at))}</span></p><p class="cmt-b">${withMentions(c.body)}</p></div>${c.user_id === me().id || me().is_admin ? `<button class="linkbtn small" data-act="hide-comment" data-id="${esc(c.id)}" data-f="${esc(f.id)}">Fjern</button>` : ''}</div>`).join('')}</div>` : '<p class="muted small">Ingen kommentarer endnu.</p>'}
       <form data-form="comment" data-id="${esc(f.id)}" class="cmt-form" novalidate><div class="cmt-box"><textarea name="body" maxlength="500" rows="2" placeholder="Skriv en kommentar. Skriv @ for at nævne nogen" aria-label="Skriv en kommentar" data-mention></textarea><div class="ment-list" role="listbox" aria-label="Nævn en kollega" hidden></div><button class="btn primary sm" type="submit">Send</button></div><p class="err" hidden></p></form></section>`);
   const box = $('.sheet', sheetEl);
   if (keep != null && box) box.scrollTop = keep;
@@ -1817,7 +2032,7 @@ function sheetPerson(id) {
       ${p.email ? `<p class="small muted" style="margin-top:10px">E-mail: ${esc(p.email)}</p>` : ''}</section>`;
   }
   if (me().is_admin && !isMe && avSrc(id)) admin += `<div class="btn-row"><button class="btn ghost sm" data-act="avatar-clear" data-id="${esc(id)}">Fjern profilbillede</button></div>`;
-  openSheet('person', p.name, `<div class="who-head">${avatar(id, p.name, 'av huge')}<div><p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p>${p.active ? streakLine(id) : ''}</div></div>${p.active ? streakBroken(id) : ''}
+  openSheet('person', p.name, `<div class="who-head">${avatar(id, p.name, 'av huge')}<div><p class="muted">${areaDot(p.area_id)}${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p>${p.active ? streakLine(id) : ''}</div></div>${p.active ? streakBroken(id) : ''}
     <div class="stats" style="margin-top:12px"><div class="stat"><span>${p.balance < 0 ? 'Til gode' : 'Skylder'}</span><b>${kr(Math.abs(p.balance || 0))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(p.paid)}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(p.fined)}</b></div></div>
     ${p.active && (!isMe || S.settings.allow_self_fine) ? `<button class="btn primary block give-p" data-act="give-person" data-id="${esc(id)}">${isMe ? 'Giv dig selv en bøde' : `Giv ${esc(p.name.split(' ')[0])} en bøde`}</button>` : ''}
     ${me().can_cash ? `<button class="btn ${p.active && (!isMe || S.settings.allow_self_fine) ? 'ghost' : 'primary'} block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${isMe ? 'dig selv' : esc(p.name.split(' ')[0])}</button>` : ''}
@@ -1845,8 +2060,8 @@ function trophies(id) {
     const t = topBy(list, f => f.recipient_id, () => 1, 2);
     if (t.ids.includes(id)) add('🎯', `${title}-mester`, `Har fået "${title}" flest gange: ${t.best} gange${t.ids.length > 1 ? ' (delt)' : ''}.`);
   }
-  const k = topBy(ok, f => f.recipient_id, f => f.amount);
-  if (k.ids.includes(id)) add('👑', 'Bødekonge gennem tiden', `Flest kroner i bøder i alt: ${kr(k.best)}`);
+  const king = kingsOf(ok)[0];
+  if (king && king.k === id) add('👑', 'Bødekonge gennem tiden', `Flest bøder i alt: ${king.n} (${kr(king.sum)})`);
   const big = ok.slice().sort((a, b) => b.amount - a.amount)[0];
   if (big && big.recipient_id === id) add('💸', 'Største enkeltbøde', `${big.title} til ${kr(big.amount)}`);
   const first = ok.filter(f => f.proposer_id).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0];
@@ -1863,7 +2078,7 @@ function trophies(id) {
   const now = new Date(), months = new Map();
   for (const f of ok) { const d = new Date(f.created_at); if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) continue;
     const key = `${d.getFullYear()}-${d.getMonth()}`; if (!months.has(key)) months.set(key, []); months.get(key).push(f); }
-  const monthWins = [...months.values()].filter(list => topBy(list, f => f.recipient_id, f => f.amount).ids[0] === id).length;
+  const monthWins = [...months.values()].filter(list => kingsOf(list)[0].k === id).length;
   if (monthWins) add('🏆', 'Månedens bødekonge', monthWins === 1 ? 'Har vundet én måned.' : `Har vundet ${monthWins} måneder.`);
   if (ok.length) {
     const firstWeek = weekStart(new Date(Math.min(...ok.map(f => Date.parse(f.created_at))))), thisWeek = weekStart();
@@ -1936,6 +2151,7 @@ function sheetArea(id) {
 function sheetProfile() {
   const p = mePerson();
   openSheet('profile', 'Min profil', `${avatarSection()}<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>${streakLine(me().id)}${streakBroken(me().id)}
+    <a class="btn ghost block prof-guide" href="#guide">📖 Sådan virker appen</a>
     ${themeSection()}
     ${pushSection()}
     <section class="sec"><div class="sec-h"><h2>Skift navn</h2></div><form data-form="my-name" novalidate><label class="field"><input class="inp" name="name" value="${esc(me().name)}" maxlength="40" aria-label="Navn"></label><p class="err" hidden></p><button class="btn ghost block" type="submit">Gem navn</button></form></section>
@@ -2023,6 +2239,7 @@ document.addEventListener('click', (ev) => {
     case 'tip-push-close': store.set('tip-push', 'luk'); return render();
     case 'auth-mode': ui.auth = el.dataset.mode; ui.authMsg = ''; return renderAuth();
     case 'profile': return sheetProfile();
+    case 'tip-guide-close': store.set('tip-guide', 'luk'); return render();
     case 'tip-close': store.set('tip-install', 'luk'); return render();
     case 'ios-guide': store.set('tip-ios', ''); ui.iosGuideHidden = false; if (ui.sheetKind) closeSheet(); return showIosGuide();
     case 'ios-guide-close': store.set('tip-ios', 'luk'); ui.iosGuideHidden = true; return showIosGuide();
@@ -2189,6 +2406,7 @@ document.addEventListener('focusout', (ev) => {
 document.addEventListener('toggle', (ev) => {
   const d = ev.target;
   if (d && d.dataset && d.dataset.fold) store.set('fold-' + d.dataset.fold, d.open ? '1' : '0');
+  if (d && d.dataset && d.dataset.guide) { if (d.open) guideOpen.add(d.dataset.guide); else guideOpen.delete(d.dataset.guide); }
 }, true);
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !sheetEl.hidden) closeSheet(); });
 
@@ -2214,12 +2432,14 @@ document.addEventListener('submit', (ev) => {
     case 'decide': { const ok = form.dataset.ok === '1', a = ok ? amountOf(d.amount) : null;
       if (ok && !(a > 0)) return fail(amountHint(d.amount, 'Skriv et beløb.'));
       if (!ok && String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor bøden afvises.');
-      return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' }); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
+      return busy(btn, async () => { await api('decide_fine', { p_id: Number(id), p_approve: ok, p_amount: a, p_note: d.note || '' });
+        await stampSheet(id, ok ? 'approved' : 'rejected', ok ? 'Godkendt' : 'Afvist'); await after(ok ? 'Bøden er godkendt' : 'Bøden er afvist'); }); }
     case 'object': if (String(d.reason || '').trim().length < 3) return fail('Skriv, hvorfor du mener, bøden er forkert.');
       return busy(btn, async () => { await api('object_fine', { p_id: Number(id), p_reason: d.reason }); await after('Indsigelsen er sendt til ældsterådet'); });
     case 'judge': { const ok = form.dataset.ok === '1';
       if (String(d.note || '').trim().length < 3) return fail('Skriv kort, hvorfor.');
-      return busy(btn, async () => { await api('decide_objection', { p_id: Number(id), p_accept: ok, p_note: d.note }); await after(ok ? 'Medhold givet. Bøden er slettet' : 'Indsigelsen er afvist. Bøden er fordoblet'); }); }
+      return busy(btn, async () => { await api('decide_objection', { p_id: Number(id), p_accept: ok, p_note: d.note });
+        await stampSheet(id, ok ? 'deleted' : 'approved', ok ? 'Slettet' : 'Godkendt'); await after(ok ? 'Medhold givet. Bøden er slettet' : 'Indsigelsen er afvist. Bøden er fordoblet'); }); }
     case 'edit-fine': { const n = amountOf(d.qty), a = amountOf(d.amount);
       if (!(n >= 1 && n <= 999)) return fail('Antal skal være mellem 1 og 999.');
       if (!(a >= 1 && a <= 10000)) return fail('Beløbet skal være mellem 1 og 10.000 kr.');

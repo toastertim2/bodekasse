@@ -732,8 +732,18 @@ test('backup-påmindelse hver 14. dag og månedens opgørelse', async () => {
   box = await inbox();
   assert.ok(box.length >= 3, 'alle med notifikationer får opgørelsen: ' + box.length);
   assert.match(box[0].title, /^Sådan gik \w+/);
-  assert.match(box[0].body, /^Månedens bødekonge: Kurt[^:]* med [\d.]+ kr\. Der blev givet \d+ bøder for i alt [\d.]+ kr\., og kassen fik [\d.]+ kr\. ind\.$/);
+  assert.match(box[0].body, /^Månedens bødekonge: Kurt[^:]* med \d+ bøder? \([\d.]+ kr\.\)\. Der blev givet \d+ bøder for i alt [\d.]+ kr\., og kassen fik [\d.]+ kr\. ind\.$/);
   assert.equal(await run('run_monthly_summary'), 0, 'kun én gang pr. måned');
+  // Bødekongen er den med flest bøder, ikke flest kroner (samme regel som på Hjem og Ranglisten)
+  const kings = Object.fromEntries((await q(`select recipient_id id, count(*)::int n from bk.fines where status = 'approved'
+    and created_at >= date_trunc('month', now()) - interval '1 month' and created_at < date_trunc('month', now()) group by 1`)).map(r => [r.id, r.n]));
+  for (let i = 0; i <= Math.max(...Object.values(kings)); i++) {
+    const f = await call(U.Tim, 'propose_fine', { p_recipient: U.Mette, p_type: t.id, p_quantity: 1, p_amount: 1, p_reason: `Lille ${i}`, p_approve_now: true });
+    await q(`update bk.fines set created_at = date_trunc('month', now()) - interval '3 days' where id = $1`, [f]);
+  }
+  await q(`update bk.settings set summary_month = null`); await q('truncate bk.push_queue');
+  await run('run_monthly_summary');
+  assert.match((await inbox())[0].body, /^Månedens bødekonge: Mette/);
   // Slår man opgørelsen fra, får man den ikke
   await call(U.Mette, 'save_push_prefs', { p_prefs: JSON.stringify({ opgoerelse: false }) });
   await q(`update bk.settings set summary_month = null`); await q('truncate bk.push_queue');

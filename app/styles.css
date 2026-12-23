@@ -33,6 +33,7 @@ LAYOUT  Én kolonne til telefonen, faneblade i bunden, ark der glider op nedefra
   --sky: #1d8fd1;
   --amber: #855800; --amber-soft: #fff0c7; --grey: #6f7d72;
   --orange: #c24f00; --orange-soft: #ffe4cc;
+  --gul: #f5bd00; --gul-soft: #fff0b3; --gul-ink: #6b4e00; --roed: #d93a26; --roed-soft: #fde0da; --roed-ink: #a3240f; --blaa: #1b7fc6; --blaa-soft: #d8ecfb; --blaa-ink: #0b4f80;
   --shadow: 0 1px 2px rgba(0,47,99,.07), 0 6px 18px rgba(0,47,99,.08);
   --font: "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --tabh: 66px; --bar-top: #70cc3a; --bar-bot: #48ae0d; --bar: linear-gradient(180deg, var(--bar-top), var(--bar-bot)); --bar-ink: #ffffff;
@@ -48,6 +49,7 @@ LAYOUT  Én kolonne til telefonen, faneblade i bunden, ark der glider op nedefra
     --sky: #5bb8ec;
     --amber: #ffc94d; --amber-soft: #3a2f10; --grey: #8fa093;
     --orange: #ff9a4d; --orange-soft: #3d2410;
+    --gul: #ffcf33; --gul-soft: #46380d; --gul-ink: #ffdf80; --roed: #ff6a52; --roed-soft: #4a1d15; --roed-ink: #ffb8ab; --blaa: #4fb0f0; --blaa-soft: #123a56; --blaa-ink: #a9dbfc;
     --shadow: 0 1px 2px rgba(0,0,0,.35);
   }
 }
@@ -59,6 +61,7 @@ LAYOUT  Én kolonne til telefonen, faneblade i bunden, ark der glider op nedefra
     --sky: #5bb8ec;
     --amber: #ffc94d; --amber-soft: #3a2f10; --grey: #8fa093;
     --orange: #ff9a4d; --orange-soft: #3d2410;
+    --gul: #ffcf33; --gul-soft: #46380d; --gul-ink: #ffdf80; --roed: #ff6a52; --roed-soft: #4a1d15; --roed-ink: #ffb8ab; --blaa: #4fb0f0; --blaa-soft: #123a56; --blaa-ink: #a9dbfc;
     --shadow: 0 1px 2px rgba(0,0,0,.35);
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -514,8 +517,10 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
    At den grønne topkant kort forsvinder, når siden trækkes forbi bunden, er WebKit-fejl 330140 (position: sticky). */
 
 /* ---------- v1.10: mindre bødekort, filtre-knap, kort på Hjem ---------- */
-.slip { padding: 11px 16px 11px 30px; border-radius: 16px; background-position: 16px 0; }
-.slip::before, .slip::after { left: 8px; }
+.slip { padding: 11px 12px 11px 57px; border-radius: 16px; background-position: 46px 0; }
+.slip::before, .slip::after { left: 38px; }
+.stub { position: absolute; left: 7px; top: 14px; }   /* billetstubben: profilbilledet på den, der fik bøden (v1.16) */
+.stub .av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--green-soft); color: var(--green); font: 900 12.5px/1 var(--font); }
 .slip-amt { font-size: 21px; }
 .slip-title { font-size: 17px; margin: 3px 0 1px; }
 .slip-calc { font-size: 13px; }
@@ -527,7 +532,7 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .slip .btn.sm { min-height: 40px; }
 .list { gap: 10px; }
 .slip-foot { display: flex; margin-top: 8px; }
-.social1 { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 11px; border-radius: 999px; border: 1.5px solid var(--line);
+.social1 { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 3px 9px; border-radius: 999px; border: 1.5px solid var(--line);
   background: var(--card); color: var(--muted); font: 800 13px/1 var(--font); cursor: pointer; }
 .social1.on { border-color: var(--green); background: var(--green-soft); }
 .social1 .rx-n { display: inline-flex; align-items: center; gap: 2px; color: var(--ink); }
@@ -590,9 +595,9 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 .slip-reason { margin: 7px 0 0; }
 .slip .progress { margin-top: 6px; }
 .slip .btn-row { margin-top: 10px; }
-.slip-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 10px; min-height: 32px; }
+.slip-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; min-height: 32px; }
 .slip-links { display: inline-flex; flex-wrap: wrap; gap: 0 14px; margin-left: auto; }
-.slip-links .linkbtn { padding: 4px 0; font-size: 13.5px; white-space: nowrap; }
+.slip-links .linkbtn { padding: 4px 0; font-size: 13px; white-space: nowrap; }
 .slip-foot > .slip-links:first-child { margin-left: 0; }
 .backup-line p { margin: 0; }
 .snooze { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
@@ -644,3 +649,83 @@ input[type="date"].inp { -webkit-appearance: none; appearance: none; }
 /* v1.14.2: alle reaktioner vises og brydes pænt over flere linjer */
 .social1 { flex-wrap: wrap; max-width: 100%; row-gap: 4px; }
 .week-fine .rx-all { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+
+/* ---------- v1.16: områdefarver, podie, stempler, konfetti og guide ---------- */
+/* Områdets farve som ring om billedet. Uden billede har cirklen med forbogstaverne også en svag udgave af farven. */
+.ar-gul { --ar: var(--gul); --ar-soft: var(--gul-soft); --ar-ink: var(--gul-ink); }
+.ar-roed { --ar: var(--roed); --ar-soft: var(--roed-soft); --ar-ink: var(--roed-ink); }
+.ar-blaa { --ar: var(--blaa); --ar-soft: var(--blaa-soft); --ar-ink: var(--blaa-ink); }
+.av[class*=" ar-"] { background: var(--ar-soft); color: var(--ar-ink); box-shadow: 0 0 0 2px var(--card), 0 0 0 4.5px var(--ar); }
+.av.big[class*=" ar-"] { box-shadow: 0 0 0 2.5px var(--card), 0 0 0 5.5px var(--ar); }
+.av.huge[class*=" ar-"] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 7px var(--ar); }
+.ar-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--ar); margin-right: 6px; flex: none; vertical-align: -1px; }
+.chip .ar-dot { margin-right: 0; }
+.chip.on .ar-dot { box-shadow: 0 0 0 2px #fff; }
+
+.podium { display: grid; grid-template-columns: 1fr 1.12fr 1fr; gap: 6px; align-items: end; padding-top: 24px; }
+.pod { display: grid; justify-items: center; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.pod.p1 { order: 2; } .pod.p2 { order: 1; } .pod.p3 { order: 3; }
+.pod-av { position: relative; }
+.pod .av.big { width: 58px; height: 58px; font-size: 19px; }
+.pod.p1 .av.big { width: 76px; height: 76px; font-size: 25px; }
+.pod .crown { position: absolute; top: -26px; left: 50%; transform: translateX(-50%); }
+.pod .crown svg { width: 38px; height: 38px; display: block; }
+.pod-n { margin: 11px 0 6px; font-weight: 900; line-height: 1.2; overflow-wrap: anywhere; }
+.pod-n em { font-style: normal; color: var(--green); }
+.pod-b { width: 100%; padding: 8px 4px 10px; border-radius: 16px 16px 6px 6px; display: grid; justify-items: center; align-content: start; line-height: 1.25; }
+.pod-b b { font: 900 30px/1.1 var(--font); }
+.pod-b span { font-weight: 900; font-size: 15px; }
+.pod-b small { font-size: 13px; font-weight: 700; }
+.pod-b .pod-l { margin-top: 6px; font-weight: 900; font-size: 12.5px; }
+.p1 .pod-b { background: #ffcc00; color: #002f63; min-height: 122px; }
+.p2 .pod-b { background: #dbe4ee; color: #1f3a5c; min-height: 96px; }
+.p3 .pod-b { background: #f0c79d; color: #5b3108; min-height: 82px; }
+.podium + .rows { margin-top: 12px; }
+.rows.rest .row.rank:first-child .meter i { background: linear-gradient(90deg, var(--btn-top), var(--btn-bot)); }
+.king .r { flex: none; text-align: right; }
+
+.stamp.slam { animation: slam .42s cubic-bezier(.4, 0, .7, 1) both; }
+/* Stemplet vokser mod venstre: Stikker det ud over højre kant, bliver siden for bred, og telefonen zoomer ud. */
+@keyframes slam {
+  0% { transform: translateX(-90%) rotate(-10deg) scale(2.8); opacity: 0; }
+  55% { transform: translateX(0) rotate(-3deg) scale(.88); opacity: 1; }
+  78% { transform: translateX(0) rotate(-3deg) scale(1.08); }
+  100% { transform: translateX(0) rotate(-3deg) scale(1); }
+}
+.slip:has(.stamp.slam) { animation: slip-hit .2s .22s ease-out; }
+@keyframes slip-hit { 40% { transform: translateY(3px) rotate(.4deg); } }
+.done-stamp { margin-bottom: 12px; }
+.done-stamp .stamp { font-size: 19px; padding: 5px 14px 4px; border-width: 3px; }
+.done-stamp .stamp.approved { color: #a63f00; background: #fff; }
+.done-stamp .stamp.pending { color: #7a5000; background: #fff; }
+.confetti { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 70; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .stamp.slam, .slip:has(.stamp.slam) { animation: none; } }
+
+.guide-link { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 11px 16px 11px 12px; border: 1.5px solid var(--line); border-radius: 18px; background: var(--card); box-shadow: var(--shadow); text-decoration: none; }
+.guide-link .grow { flex: 1; display: grid; }
+.guide-link b { font-size: 17px; font-weight: 900; }
+.guide-link .grow span { font-size: 14px; color: var(--muted); }
+.guide-link .arrow { font-size: 24px; font-weight: 900; line-height: 1; color: var(--muted); }
+.guide-link .ti, .guide .ti { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--sun-soft); font-size: 21px; line-height: 1; }
+.prof-guide { margin-top: 14px; }
+.back { display: inline-block; padding: 6px 12px 6px 0; margin-top: -8px; color: var(--green); font-weight: 800; text-decoration: none; }
+.folds.guide { margin-top: 0; gap: 8px; }
+.guide .fold > summary { padding: 9px 16px 9px 12px; gap: 12px; }
+.guide .fold > summary h3 { flex: 1; font-size: 17px; }
+.g-b { padding: 2px 16px 16px; }
+.g-b p { margin-top: 10px; }
+.g-b > p:first-child { margin-top: 0; }
+.g-b .steps { margin: 0; }
+.g-b .btn { margin-top: 14px; }
+.g-stamps { display: grid; gap: 12px; }
+.g-stamp { display: grid; gap: 4px; }
+.g-stamp > span { display: flex; flex-wrap: wrap; gap: 8px; }
+.g-stamp .stamp { margin: 0; font-size: 12px; padding: 2px 8px 1px; border-width: 2px; }
+.g-stamp p { margin: 0; }
+.g-areas { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; font-weight: 800; }
+.g-areas .ar-dot { width: 20px; height: 20px; margin-right: 10px; vertical-align: -4px; }
+.g-roles { margin: 0; }
+.g-roles dt { font-weight: 900; }
+.g-roles dt:not(:first-child) { margin-top: 12px; }
+.g-roles dd { margin: 0; }
+.g-roles dd span { display: block; color: var(--muted); font-size: 14px; font-weight: 700; }
