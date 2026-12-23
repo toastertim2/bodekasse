@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.15.7';
+const VERSION = '1.15.8';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -1432,8 +1432,7 @@ function pushKinds() {
   if (me().can_council) k.push(['forslag', 'Nye forslag', 'Forslag, som bøderådet skal godkende.']);
   if (me().is_cashier || me().is_admin) k.push(['kasse', 'Nye betalinger', 'Betalinger, som kassereren skal tjekke.']);
   k.push(['opgoerelse', 'Månedens opgørelse', 'D. 1. kl. 9: månedens bødekonge og hvad kassen fik ind.'],
-    ['ugens', 'Ugens bøde', 'Mandag kl. 9: bøden med flest reaktioner i sidste uge.'],
-    ['streak', 'Brudte streaks', 'Når en kollega, der har været bødefri i mindst 14 dage, får en bøde.']);
+    ['ugens', 'Ugens bøde', 'Mandag kl. 9: bøden med flest reaktioner i sidste uge.']);
   if (me().is_admin) k.push(['fjernet', 'Slettede bøder', 'Når en anden end giveren sletter en bøde.'], ['backup', 'Backup-påmindelse', 'Når der er gået 14 dage, siden du hentede regnearket.']);
   return k;
 }

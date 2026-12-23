@@ -566,7 +566,8 @@ if (pushOkNow) {
 await shot(tim, 'push-efter');
 await tim.click('.sheet .x');
 const linkFine = (await db.query(`select id from bk.fines where reason = 'Radioen lå i bilen'`)).rows[0].id;
-await tim.goto(`${BASE}/#boede-${linkFine}`); await tim.reload();
+// Via en tom side, så linket åbnes i en ny indlæsning (ellers kan appen nå at bruge det, før siden genindlæses)
+await tim.goto('about:blank'); await tim.goto(`${BASE}/#boede-${linkFine}`);
 await tim.waitForSelector('.sheet .slip');
 assert.match(await tim.textContent('.sheet'), /Radioen lå i bilen/);
 assert.equal(await tim.evaluate(() => location.hash), '#boeder');
@@ -582,7 +583,7 @@ await mp.click('form[data-form=login] button[type=submit]'); await mp.waitForSel
 await mp.waitForTimeout(500);
 await mp.click('.me-btn'); await mp.waitForSelector('#push-sec .prefs');
 const prefBoxes = await mp.$$eval('#push-sec [data-pref]', bs => bs.map(b => [b.dataset.pref, b.checked]));
-assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true, opgoerelse: true, naevnt: true, reaktion: false, ugens: true, streak: true }, JSON.stringify(prefBoxes));
+assert.deepEqual(Object.fromEntries(prefBoxes), { boede: true, indsigelse: true, paamindelse: true, betaling: false, kommentar: false, givet: false, forslag: true, opgoerelse: true, naevnt: true, reaktion: false, ugens: true }, JSON.stringify(prefBoxes));
 await mp.check('#push-sec [data-pref=kommentar]');
 await mp.waitForSelector('.toast.show');
 assert.equal((await db.query(`select push_prefs->>'kommentar' k from bk.profiles where name = 'Mette K'`)).rows[0].k, 'true');
