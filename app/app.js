@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 
-const VERSION = '1.15.6';
+const VERSION = '1.15.7';
 const APP_NAME = 'Områdets Bødekasse';
 const cfg = window.BK_CONFIG || {};
 const $ = (s, el = document) => el.querySelector(s);
@@ -495,7 +495,7 @@ function viewHome() {
   const mine = S.fines.filter(f => f.recipient_id === me().id && f.status !== 'withdrawn');
   const myProps = S.fines.filter(f => f.proposer_id === me().id && f.recipient_id !== me().id);
   const myPays = S.payments.filter(x => x.user_id === me().id);
-  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todoCard}${boxOverview()}${rankTeaser()}${weekTeaser()}${streakNews()}${tips.join('')}
+  return `<p class="page-title">Hej ${esc(me().name.split(' ')[0])}</p>${slip}${lateReminder()}${todoCard}${boxOverview()}${rankTeaser()}${weekTeaser()}${tips.join('')}
     <div class="folds">
     ${fold('mine', 'Mine bøder', mine.length ? `${mine.length}${toPay > 0 ? ` · ${kr(toPay)} mangler` : ''}` : '0',
       mine.length ? `<div class="list">${mine.slice(0, 5).map(f => fineCard(f)).join('')}</div>${mine.length > 5 ? `<a class="btn ghost block sm more-link" href="#boeder" data-act="filter-link" data-f="mig">Se alle ${mine.length}</a>` : ''}` : '<p class="empty">Du har ingen bøder. Endnu.</p>')}
@@ -1031,15 +1031,15 @@ function streakLine(id) {
   if (d >= 1) return `<p class="streak">🔥 Bødefri i ${d} ${d === 1 ? 'dag' : 'dage'}</p>`;
   return `<p class="streak cold">${self ? 'Du' : esc(nm(id).split(' ')[0])} har fået en bøde i dag. Streaken starter forfra.</p>`;
 }
-/* Brudte streaks (mindst 14 dage) de seneste 2 døgn: en lille nyhed på Hjem. */
+/* Brudt streak (mindst 14 dage) de seneste 2 døgn: står kun på personens egen side, ikke på Hjem (Tims ønske). */
 const STREAK_MIN = 14;
-function streakNews() {
-  const news = S.fines.filter(f => f.status === 'approved' && f.proposer_id && Date.now() - Date.parse(f.created_at) < 2 * 86400000).map(f => {
-    const p = P.get(f.recipient_id) || {};
-    const since = Math.max(lastFineAt(f.recipient_id, f), Date.parse(p.created_at) || 0);
-    return { f, d: dayNo(f.created_at) - dayNo(since) };
-  }).filter(x => x.d >= STREAK_MIN).slice(0, 3);
-  return news.map(({ f, d }) => `<button class="tip streak-news" data-act="open-fine" data-id="${esc(f.id)}"><b>💥 Streak brudt</b><span>${esc(nm(f.recipient_id))} var bødefri i ${d} dage, men fik "${esc(f.title)}".</span></button>`).join('');
+function streakBroken(id) {
+  const p = P.get(id); if (!p) return '';
+  const hit = S.fines.filter(f => f.recipient_id === id && f.status === 'approved' && f.proposer_id && Date.now() - Date.parse(f.created_at) < 2 * 86400000)
+    .map(f => ({ f, d: dayNo(f.created_at) - dayNo(Math.max(lastFineAt(id, f), Date.parse(p.created_at) || 0)) })).find(x => x.d >= STREAK_MIN);
+  if (!hit) return '';
+  const who = id === me().id ? 'Du' : esc(p.name.split(' ')[0]);
+  return `<button class="tip streak-news" data-act="open-fine" data-id="${esc(hit.f.id)}"><b>💥 Streak brudt</b><span>${who} var bødefri i ${hit.d} dage, men fik "${esc(hit.f.title)}".</span></button>`;
 }
 const CROWN = '<svg viewBox="0 0 24 24"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="#ffcc00" stroke="#002f63" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="15" r="1.6" fill="#d93a26"/></svg>';
 
@@ -1818,7 +1818,7 @@ function sheetPerson(id) {
       ${p.email ? `<p class="small muted" style="margin-top:10px">E-mail: ${esc(p.email)}</p>` : ''}</section>`;
   }
   if (me().is_admin && !isMe && avSrc(id)) admin += `<div class="btn-row"><button class="btn ghost sm" data-act="avatar-clear" data-id="${esc(id)}">Fjern profilbillede</button></div>`;
-  openSheet('person', p.name, `<div class="who-head">${avatar(id, p.name, 'av huge')}<div><p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p>${p.active ? streakLine(id) : ''}</div></div>
+  openSheet('person', p.name, `<div class="who-head">${avatar(id, p.name, 'av huge')}<div><p class="muted">${[areaName(p.area_id), p.active ? '' : 'Deaktiveret'].filter(Boolean).map(esc).join(' · ')}</p><p>${roleTags(p)}</p>${p.active ? streakLine(id) : ''}</div></div>${p.active ? streakBroken(id) : ''}
     <div class="stats" style="margin-top:12px"><div class="stat"><span>${p.balance < 0 ? 'Til gode' : 'Skylder'}</span><b>${kr(Math.abs(p.balance || 0))}</b></div><div class="stat"><span>Betalt i alt</span><b>${kr(p.paid)}</b></div><div class="stat"><span>Bøder i alt</span><b>${kr(p.fined)}</b></div></div>
     ${p.active && (!isMe || S.settings.allow_self_fine) ? `<button class="btn primary block give-p" data-act="give-person" data-id="${esc(id)}">${isMe ? 'Giv dig selv en bøde' : `Giv ${esc(p.name.split(' ')[0])} en bøde`}</button>` : ''}
     ${me().can_cash ? `<button class="btn ${p.active && (!isMe || S.settings.allow_self_fine) ? 'ghost' : 'primary'} block" data-act="register-pay" data-id="${esc(id)}">Registrér en betaling fra ${isMe ? 'dig selv' : esc(p.name.split(' ')[0])}</button>` : ''}
@@ -1936,7 +1936,7 @@ function sheetArea(id) {
 }
 function sheetProfile() {
   const p = mePerson();
-  openSheet('profile', 'Min profil', `${avatarSection()}<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>${streakLine(me().id)}
+  openSheet('profile', 'Min profil', `${avatarSection()}<p><b>${esc(me().name)}</b></p><p class="muted">${esc(me().email)}${p.area_id ? ' · ' + esc(areaName(p.area_id)) : ''}</p><p>${roleTags(p)}</p>${streakLine(me().id)}${streakBroken(me().id)}
     ${themeSection()}
     ${pushSection()}
     <section class="sec"><div class="sec-h"><h2>Skift navn</h2></div><form data-form="my-name" novalidate><label class="field"><input class="inp" name="name" value="${esc(me().name)}" maxlength="40" aria-label="Navn"></label><p class="err" hidden></p><button class="btn ghost block" type="submit">Gem navn</button></form></section>
