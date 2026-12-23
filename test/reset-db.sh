@@ -47,4 +47,5 @@ run supabase/migrations/022_fortryd_kasse_ugens_streak.sql
 run supabase/migrations/022b_rettigheder.sql
 run supabase/migrations/023_saesonpause_kasse.sql
 run supabase/migrations/023b_rettigheder.sql
+run supabase/migrations/024_ingen_streak_besked.sql
 run supabase/migrations/025_samme_boedekonge.sql
