@@ -791,6 +791,28 @@ await tim.locator('.week-fine').scrollIntoViewIfNeeded(); await shot(tim, 'ugens
 await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');
 await tim.click('#saldo-list .row:has-text("Mette")'); await tim.waitForSelector('.sheet .streak');
 await tim.click('.sheet .x');
+// En brudt streak står på personens egen side og under personens Min profil, ikke på Hjem
+const andersAt = (await db.query(`select created_at::text at from bk.profiles where name = 'Anders B'`)).rows[0].at;
+await db.query(`update bk.profiles set created_at = now() - interval '20 days' where name = 'Anders B'`);
+for (const page of [tim, anders]) {
+  await page.goto(`${BASE}/#hjem`); await page.reload(); await page.waitForSelector('.week-fine');
+  assert.ok(!(await page.textContent('main')).includes('Streak brudt'), `${page.name}: brudte streaks står ikke på Hjem`);
+}
+await anders.click('[data-act=profile]'); await anders.waitForSelector('.sheet .streak-news');
+assert.match(await anders.textContent('.sheet .streak-news'), /Streak brudt.*Du var bødefri i 20 dage, men fik "/s);
+await shot(anders, 'streak-brudt-min-profil');
+await anders.click('.sheet .x');
+await tim.click('[data-act=profile]'); await tim.waitForSelector('.sheet .streak');
+assert.equal(await tim.$('.sheet .streak-news'), null, 'Tim ser ikke Anders\' streak på sin egen profil');
+await tim.click('.sheet .x');
+await tim.goto(`${BASE}/#saldo`); await tim.waitForSelector('#saldo-list');
+await tim.click('#saldo-list .row:has-text("Anders")'); await tim.waitForSelector('.sheet .streak-news');
+assert.match(await tim.textContent('.sheet .streak-news'), /Anders var bødefri i 20 dage, men fik "/);
+await shot(tim, 'streak-brudt-profil');
+await tim.click('.sheet .streak-news'); await tim.waitForSelector('.sheet .streak-news', { state: 'detached' });
+await tim.waitForSelector('.sheet'); await tim.click('.sheet .x');
+await db.query(`update bk.profiles set created_at = $1::timestamptz where name = 'Anders B'`, [andersAt]);
+await tim.reload(); await tim.waitForSelector('#saldo-list');
 await tim.click('#saldo-list .row:has-text("Anders")'); await tim.waitForSelector('.sheet .trophies .trophy-c');
 const tro = await tim.$$eval('.sheet .trophy-c b', bs => bs.map(b => b.textContent));
 assert.ok(tro.includes('Bødekonge gennem tiden'), JSON.stringify(tro));
